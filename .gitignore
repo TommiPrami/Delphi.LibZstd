@@ -1,0 +1,25 @@
+# Build output (demo executables, DCUs and the built DLLs)
+/Build/
+
+# Local C toolchain, if you unpack one inside the repository
+/libzstd-dll/toolchain/
+
+# Delphi
+*.dcu
+*.dcp
+*.drc
+*.map
+*.rsm
+*.exe
+*.identcache
+*.local
+*.dproj.local
+*.groupproj.local
+*.delphilsp.json
+*.dsk
+*.dsv
+*.stat
+*.tvsconfig
+*.~*
+__history/
+__recovery/

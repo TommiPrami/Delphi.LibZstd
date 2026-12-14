@@ -1,0 +1,3 @@
+[submodule "libzstd-dll/libstd"]
+	path = libzstd-dll/libstd
+	url = https://github.com/meta/zstd.git
