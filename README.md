@@ -50,11 +50,12 @@ end;
 |---|---|
 | `Source\LibZStd` | The library units |
 | `Source\Demos\Simple` | Demo: compress a file, benchmark all levels and thread counts, cancel |
+| `Source\Demos\Benchmark` | Command-line benchmark, makes tables like the one [below](#benchmark) |
 | `libzstd-dll\libstd` | Official zstd sources (git submodule) |
 | `libzstd-dll\BuildScripts` | Scripts and instructions for building the DLL |
 | `Build` | All build output, ignored by git |
 
-To run the demo, open `Source\Demos\Simple\LibZstdTest.dproj` and build it. The exe goes to `Build\Demos\Simple\<Platform>\<Config>`, and needs `libzstd.dll` in the same folder.
+To run a demo, open its project (`Source\Demos\Simple\LibZstdTest.dproj` or `Source\Demos\Benchmark\LibZstdBenchmark.dproj`) and build it. The exe goes to `Build\Demos\<Demo>\<Platform>\<Config>`, and needs `libzstd.dll` in the same folder.
 
 ## Benchmark
 
@@ -76,7 +77,28 @@ The test file is a 2.98 GB Firebird database.
 - **Memory:** the most RAM the whole demo program used, including its 64 MB of file buffers.
 - **Level 22** is no faster with 28 threads than with 8: zstd splits the data into 512 MB pieces at this level, so this file keeps only 6 threads busy. It also reserves much more memory than it uses: 14 GB with 8 threads and 24 GB with 28.
 
-Measured with the compression code of the simple demo, built for Win64 with Delphi 13, and a multithreaded zstd 1.6.0 DLL from the [build scripts](libzstd-dll/BuildScripts/README.md). The PC has an Intel Core i7-14700 (20 cores, 28 threads), 64 GB of RAM and an NVMe SSD.
+Measured with the compression code of the simple demo, built for Win64 with Delphi 13, and a multithreaded zstd 1.6.0 DLL from the [build scripts](libzstd-dll/BuildScripts/README.md). The PC has an Intel Core i7-14700 (20 cores, 28 threads), 64 GB of RAM and an NVMe SSD. Speeds vary between runs, the single-threaded ones the most.
+
+### Run it yourself
+
+`Source\Demos\Benchmark` makes the same table from any file:
+
+```
+LibZstdBenchmark C:\Data\test.bin
+LibZstdBenchmark C:\Data\test.bin -levels 1,3,9 -threads 0,4,8 -runs 3
+```
+
+Without options it measures the levels of the table above, single-threaded, with 8 threads and with all CPU threads. With a file of several gigabytes that can take hours, mostly because of levels 19 and 22. Ctrl+C stops it and keeps the results so far.
+
+The results are written beside the exe:
+
+| File | Contents |
+|---|---|
+| `Benchmark_<date>_<time>.md` | The table, ready to paste into a Markdown document |
+| `Benchmark_<date>_<time>.csv` | The same table with every number in its own column |
+| `Benchmark_<date>_<time>.txt` | Name and size of the test file, CPU make, model and core count, zstd version |
+
+The compressed file is also written beside the exe while measuring, so that disk needs free space for it. Every result is decompressed once and compared with the test file. The memory numbers are a few MB lower than in the table above, because this program has no GUI.
 
 ## Compatibility
 

@@ -3,29 +3,66 @@ unit LZ4;
 interface
 
 uses
-  Windows, Classes, LZ4Lib;
+  Windows, Classes, SysUtils, LZ4Lib;
 
-procedure LZ4CompressStream(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0);
-procedure LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0);
+type
+  TLZ4CompressOptions = record
+    CompressionLevel: Integer;  (* 0 = default (fast mode), 1..CompressionLevelMax = better and slower compression.
+                                 * Negative values are faster than the default, but compress less. *)
+    BlockSize: Integer;         (* Maximum size of a block in bytes. LZ4 supports 64 KB, 256 KB, 1 MB and 4 MB:
+                                 * other values are rounded up to the next supported size.
+                                 * Larger blocks compress slightly better, but need more memory on both sides.
+                                 * Special: value 0 means 4 MB. *)
+    IndependentBlocks: Boolean; (* False: blocks use data of the previous blocks, which compresses better, especially with small blocks.
+                                 * True: some LZ4 decoders are only compatible with independent blocks. *)
+    ContentChecksum: Boolean;   (* A 32-bits checksum of the uncompressed data is written at end of frame (default: True) *)
+    BlockChecksum: Boolean;     (* A 32-bits checksum of the compressed data is written after each block (default: True) *)
+    procedure Init;
+    function CompressionLevelMin: Integer; inline;
+    function CompressionLevelMax: Integer; inline;
+    function BlockSizeMin: Integer; inline;
+    function BlockSizeMax: Integer; inline;
+    procedure Check;
+  end;
+
+// These functions never raise exceptions.
+// Result: True  = all data was processed.
+//         False = cancelled or failed; ADest then holds incomplete data and the caller should discard it.
+//                 - Cancelled: AIsCancelled (optional, called between 64 KB chunks) returned True;
+//                   LZ4LastError is then empty.
+//                 - Failed: invalid parameters, corrupt or incomplete input, I/O error, out of memory...;
+//                   LZ4LastError holds the reason.
+// Safe to call from a background thread as long as the AIsCancelled callback is.
+function LZ4CompressStream(ASource, ADest: TStream; const AOption: TLZ4CompressOptions; ACount: Int64 = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function LZ4CompressStream(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+
+// Why the last LZ4CompressStream/LZ4DecompressStream call on the current thread returned False
+// ("ExceptionClass: message"), or '' when it succeeded or was cancelled. Kept per thread, like GetLastError.
+function LZ4LastError: string;
 
 type
   TLZ4CompressStream = class(TStream)
   public
     class function MaxLevel: Integer;
-    constructor Create(ADest: TStream; ALevel: Integer; ABlockSize: Integer; AIndependentBlocks,
-      AContentChecksums, ABlockChecksums: Boolean); overload; // ALevel in range 1-MaxLevel
-    constructor Create(ADest: TStream; ALevel: Integer); overload; // ALevel in range 1-MaxLevel
+    constructor Create(ADest: TStream; ALevel: Integer); overload; // ALevel in range 0-MaxLevel
+    constructor Create(ADest: TStream; const AOption: TLZ4CompressOptions); overload;
     destructor Destroy; override;
     function Seek(const AOffset: Int64; AOrigin: TSeekOrigin): Int64; override;
     function Read(var ABuffer; ACount: Longint): Longint; override;
     function Write(const ABuffer; ACount: Longint): Longint; override;
+    procedure Finish; // Writes the end of the compressed data. Destroy does it too if this wasn't called, but an error
+                      // raised in Destroy leaks the object, so call this first. Nothing can be written after it.
   private
     FDest: TStream;
-    FLevel: Integer;
-    FPreferences: LZ4F_preferences_t;
+    FOptions: TLZ4CompressOptions;
     FStreamOutBufferSize: size_t;
     FStreamOutBuffer: Pointer;
     FContext: LZ4F_cctx;
+    FFinished: Boolean; // finished, failed or abandoned: Destroy must not write to FDest
   end;
 
   TLZ4DecompressStream = class(TStream)
@@ -48,30 +85,56 @@ type
     FStreamOutBufferPos: PByte;
     FContext: LZ4F_dctx;
     FSeekBuffer: Pointer;
+    FInsideFrame: Boolean; // the source must not end now
   end;
 
 implementation
 
-uses
-  SysUtils;
-
 const
   CopyBufferSize = 65536;
 
-procedure LZ4CompressStream(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0);
+  BlockSize64KB  = 64 * 1024;
+  BlockSize256KB = 256 * 1024;
+  BlockSize1MB   = 1024 * 1024;
+
+resourcestring
+  SAlreadyFinished = 'Cannot write: the compressed data is already finished, or an earlier write failed';
+  SIncompleteData = 'The compressed data is incomplete: it ends in the middle of a frame';
+
+threadvar
+  // Not a string: Delphi doesn't free those when a thread ends
+  GLZ4LastError: array[0..511] of Char;
+
+function LZ4LastError: string;
+begin
+  Result := GLZ4LastError;
+end;
+
+function IsCancelled(const AIsCancelled: TFunc<Boolean>): Boolean; inline;
+begin
+  Result := Assigned(AIsCancelled) and AIsCancelled();
+end;
+
+// The Do* functions do the work and may raise; the public functions below turn exceptions into False.
+
+function DoCompressStream(ASource, ADest: TStream; const AOption: TLZ4CompressOptions; ACount: Int64;
+  const AIsCancelled: TFunc<Boolean>): Boolean;
 var
   Buffer: Pointer;
-  CompressStream: TStream;
+  CompressStream: TLZ4CompressStream;
   FullStream: Boolean;
   Read: Integer;
 begin
+  Result := False;
   GetMem(Buffer, CopyBufferSize);
   try
-    CompressStream := TLZ4CompressStream.Create(ADest, ALevel);
+    CompressStream := TLZ4CompressStream.Create(ADest, AOption);
     try
       FullStream := ACount = 0;
       while True do
         begin
+          if IsCancelled(AIsCancelled) then
+            Exit; // Result = False; the finally blocks still free everything
           if FullStream then
             begin
               Read := ASource.Read(Buffer^, CopyBufferSize);
@@ -88,7 +151,10 @@ begin
               if ACount = 0 then Break;
             end;
         end;
+      CompressStream.Finish;
+      Result := True;
     finally
+      CompressStream.FFinished := True; // cancelled or failed: write nothing more to ADest
       CompressStream.Free;
     end;
   finally
@@ -96,13 +162,14 @@ begin
   end;
 end;
 
-procedure LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0);
+function DoDecompressStream(ASource, ADest: TStream; ACount: Int64; const AIsCancelled: TFunc<Boolean>): Boolean;
 var
   Buffer: Pointer;
   DecompressStream: TStream;
   FullStream: Boolean;
   Read: Integer;
 begin
+  Result := False;
   GetMem(Buffer, CopyBufferSize);
   try
     DecompressStream := TLZ4DecompressStream.Create(ASource);
@@ -110,6 +177,8 @@ begin
       FullStream := ACount = 0;
       while True do
         begin
+          if IsCancelled(AIsCancelled) then
+            Exit; // Result = False; the finally blocks still free everything
           if FullStream then
             begin
               Read := DecompressStream.Read(Buffer^, CopyBufferSize);
@@ -126,12 +195,105 @@ begin
               if ACount = 0 then Break;
             end;
         end;
+      Result := True;
     finally
       DecompressStream.Free;
     end;
   finally
     FreeMem(Buffer);
   end;
+end;
+
+procedure SetLastErrorFromException(E: Exception);
+begin
+  StrPLCopy(GLZ4LastError, E.ClassName + ': ' + E.Message, Length(GLZ4LastError) - 1);
+end;
+
+function LZ4CompressStream(ASource, ADest: TStream; const AOption: TLZ4CompressOptions; ACount: Int64 = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+begin
+  GLZ4LastError := '';
+  try
+    AOption.Check; // liblz4 itself accepts any level, so a wrong one would go unnoticed
+    Result := DoCompressStream(ASource, ADest, AOption, ACount, AIsCancelled);
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function LZ4CompressStream(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Options: TLZ4CompressOptions;
+begin
+  Options.Init;
+  Options.CompressionLevel := ALevel;
+  Result := LZ4CompressStream(ASource, ADest, Options, ACount, AIsCancelled);
+end;
+
+function LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+begin
+  GLZ4LastError := '';
+  try
+    Result := DoDecompressStream(ASource, ADest, ACount, AIsCancelled);
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+//**************************************************************************************************
+// TLZ4CompressOptions
+//**************************************************************************************************
+
+procedure TLZ4CompressOptions.Init;
+begin
+  ZeroMemory(@Self, SizeOf(Self));
+  ContentChecksum := True;
+  BlockChecksum := True;
+end;
+
+function TLZ4CompressOptions.CompressionLevelMin: Integer;
+begin
+  Result := -65536; // = 1 - LZ4_ACCELERATION_MAX; liblz4 has no function for this
+end;
+
+function TLZ4CompressOptions.CompressionLevelMax: Integer;
+begin
+  Result := LZ4F_compressionLevel_max;
+end;
+
+function TLZ4CompressOptions.BlockSizeMin: Integer;
+begin
+  Result := 1; // rounded up to 64 KB
+end;
+
+function TLZ4CompressOptions.BlockSizeMax: Integer;
+begin
+  Result := 4 * 1024 * 1024;
+end;
+
+procedure TLZ4CompressOptions.Check;
+
+  procedure CheckParam(const AName: string; AValue, AMin, AMax: Integer);
+  begin
+    if AValue = 0 then // 0 always means "use default"
+      Exit;
+    if (AValue < AMin) or (AValue > AMax) then
+      raise Exception.CreateFmt('Incorrect parameter %s with value: %d (allowed range %d..%d)', [AName, AValue, AMin, AMax]);
+  end;
+
+begin
+  CheckParam('CompressionLevel', CompressionLevel, CompressionLevelMin, CompressionLevelMax);
+  CheckParam('BlockSize',        BlockSize,        BlockSizeMin,        BlockSizeMax);
 end;
 
 //**************************************************************************************************
@@ -143,76 +305,51 @@ begin
   Result := LZ4F_compressionLevel_max;
 end;
 
-const
-  LZ4DefaultBlockSize4MB   = 4 * 1024 * 1024;
-  LZ4DefaultBlockSize1MB   = 1 * 1024 * 1024;
-  LZ4DefaultBlockSize256KB = 256 * 1024;
-  LZ4DefaultBlockSize64KB  = 64 * 1024;
-
-constructor TLZ4CompressStream.Create(ADest: TStream; ALevel: Integer; ABlockSize: Integer; AIndependentBlocks,
-  AContentChecksums, ABlockChecksums: Boolean);
-begin
-  inherited Create;
-  FDest := ADest;
-  FLevel := ALevel;
-  if FLevel < 0 then FLevel := 0;
-  if FLevel > MaxLevel then FLevel := MaxLevel;
-
-  Preferences.compressionLevel := FLevel;
-
-  if (ABlockSize = 0) or (ABlockSize > LZ4DefaultBlockSize1MB) then
-    FPreferences.frameInfo.blockSizeID := LZ4F_max4MB
-  else
-  if ABlockSize > LZ4DefaultBlockSize256KB then
-    FPreferences.frameInfo.blockSizeID := LZ4F_max1MB
-  else
-  if ABlockSize > LZ4DefaultBlockSize64KB then
-    FPreferences.frameInfo.blockSizeID := LZ4F_max256KB
-  else
-    FPreferences.frameInfo.blockSizeID := LZ4F_max64KB;
-
-  if AIndependentBlocks then
-    FPreferences.frameInfo.blockMode := LZ4F_blockIndependent
-  else
-    FPreferences.frameInfo.blockMode := LZ4F_blockLinked;
-
-  if AContentChecksums then
-    FPreferences.frameInfo.contentChecksumFlag := LZ4F_contentChecksumEnabled
-  else
-    FPreferences.frameInfo.contentChecksumFlag := LZ4F_noContentChecksum;
-
-  FPreferences.frameInfo.contentSize := 0;
-
-  if ABlockChecksums then
-    FPreferences.frameInfo.blockChecksumFlag := LZ4F_blockChecksumEnabled
-  else
-    FPreferences.frameInfo.blockChecksumFlag := LZ4F_noBlockChecksum;
-end;
-
 constructor TLZ4CompressStream.Create(ADest: TStream; ALevel: Integer);
 begin
-  Create(ADest, ALevel, 0, False, True, True);
+  inherited Create;
+  FOptions.Init;
+  FDest := ADest;
+  FOptions.CompressionLevel := ALevel;
+  if FOptions.CompressionLevel < 0 then FOptions.CompressionLevel := 0;
+  if FOptions.CompressionLevel > MaxLevel then FOptions.CompressionLevel := MaxLevel;
+end;
+
+constructor TLZ4CompressStream.Create(ADest: TStream; const AOption: TLZ4CompressOptions);
+begin
+  Create(ADest, AOption.CompressionLevel);
+  FOptions := AOption;
 end;
 
 destructor TLZ4CompressStream.Destroy;
+begin
+  try
+    Finish;
+  finally
+    if Assigned(FContext) then
+      LZ4F_freeCompressionContext(FContext);
+    if Assigned(FStreamOutBuffer) then
+      FreeMem(FStreamOutBuffer);
+  end;
+  inherited Destroy;
+end;
+
+procedure TLZ4CompressStream.Finish;
 var
   R: size_t;
 begin
-  if Assigned(FContext) then
-    begin
-      R := LZ4FCheck(sLZ4F_flush, LZ4F_flush(FContext, FStreamOutBuffer, FStreamOutBufferSize, @FPreferences));
-      if R > 0 then
-        FDest.WriteBuffer(FStreamOutBuffer^, R);
+  if FFinished then Exit;
+  FFinished := True; // also when something below fails
+  if not Assigned(FContext) then Exit; // nothing was written
 
-      R := LZ4FCheck(sLZ4F_compressEnd, LZ4F_compressEnd(FContext, FStreamOutBuffer, FStreamOutBufferSize, @FPreferences));
-      if R > 0 then
-        FDest.WriteBuffer(FStreamOutBuffer^, R);
+  // The last parameter is LZ4F_compressOptions_t, not the preferences: nil = default options
+  R := LZ4FCheck(sLZ4F_flush, LZ4F_flush(FContext, FStreamOutBuffer, FStreamOutBufferSize, nil));
+  if R > 0 then
+    FDest.WriteBuffer(FStreamOutBuffer^, R);
 
-      LZ4FCheck(sLZ4F_freeCompressionContext, LZ4F_freeCompressionContext(FContext));
-    end;
-  if Assigned(FStreamOutBuffer) then
-    FreeMem(FStreamOutBuffer);
-  inherited Destroy;
+  R := LZ4FCheck(sLZ4F_compressEnd, LZ4F_compressEnd(FContext, FStreamOutBuffer, FStreamOutBufferSize, nil));
+  if R > 0 then
+    FDest.WriteBuffer(FStreamOutBuffer^, R);
 end;
 
 function TLZ4CompressStream.Seek(const AOffset: Int64; AOrigin: TSeekOrigin): Int64;
@@ -228,26 +365,50 @@ begin
 end;
 
 function TLZ4CompressStream.Write(const ABuffer; ACount: Longint): Longint;
+const
+  BlockModes: array[Boolean] of LZ4F_blockMode_t = (LZ4F_blockLinked, LZ4F_blockIndependent);
+  ContentChecksums: array[Boolean] of LZ4F_contentChecksum_t = (LZ4F_noContentChecksum, LZ4F_contentChecksumEnabled);
+  BlockChecksums: array[Boolean] of LZ4F_blockChecksum_t = (LZ4F_noBlockChecksum, LZ4F_blockChecksumEnabled);
 var
+  Preferences: LZ4F_preferences_t;
   BufferIn: PByte;
   R: size_t;
   CopySize: Integer;
 begin
-  Result := 0;
+  Result := ACount;
   if ACount = 0 then Exit;
-
-  if not Assigned(FStreamOutBuffer) then
-    begin
-      FStreamOutBufferSize := LZ4F_compressBound(CopyBufferSize, @FPreferences) + 30 {LZ4_HEADER_SIZE + LZ4_FOOTER_SIZE};
-      GetMem(FStreamOutBuffer, FStreamOutBufferSize);
-    end;
+  if FFinished then
+    raise EWriteError.CreateRes(@SAlreadyFinished);
+  FFinished := True; // stays so if something below fails: a frame with missing data can't be continued
 
   if not Assigned(FContext) then
     begin
+      ZeroMemory(@Preferences, SizeOf(Preferences));
+      Preferences.compressionLevel := FOptions.CompressionLevel;
+      if (FOptions.BlockSize = 0) or (FOptions.BlockSize > BlockSize1MB) then
+        Preferences.frameInfo.blockSizeID := LZ4F_max4MB
+      else
+      if FOptions.BlockSize > BlockSize256KB then
+        Preferences.frameInfo.blockSizeID := LZ4F_max1MB
+      else
+      if FOptions.BlockSize > BlockSize64KB then
+        Preferences.frameInfo.blockSizeID := LZ4F_max256KB
+      else
+        Preferences.frameInfo.blockSizeID := LZ4F_max64KB;
+      Preferences.frameInfo.blockMode := BlockModes[FOptions.IndependentBlocks];
+      Preferences.frameInfo.contentChecksumFlag := ContentChecksums[FOptions.ContentChecksum];
+      Preferences.frameInfo.blockChecksumFlag := BlockChecksums[FOptions.BlockChecksum];
+
+      if not Assigned(FStreamOutBuffer) then
+        begin
+          FStreamOutBufferSize := LZ4F_compressBound(CopyBufferSize, @Preferences) + 30 {LZ4_HEADER_SIZE + LZ4_FOOTER_SIZE};
+          GetMem(FStreamOutBuffer, FStreamOutBufferSize);
+        end;
+
       LZ4FCheck(sLZ4F_createCompressionContext, LZ4F_createCompressionContext(FContext, LZ4F_getVersion));
       if not Assigned(FContext) then
         raise EOutOfMemory.Create('');
-      R := LZ4FCheck(sLZ4F_compressBegin, LZ4F_compressBegin(FContext, FStreamOutBuffer, FStreamOutBufferSize, @FPreferences));
+      R := LZ4FCheck(sLZ4F_compressBegin, LZ4F_compressBegin(FContext, FStreamOutBuffer, FStreamOutBufferSize, @Preferences));
       if R > 0 then
         FDest.WriteBuffer(FStreamOutBuffer^, R);
     end;
@@ -257,13 +418,15 @@ begin
     begin
       if ACount > CopyBufferSize then CopySize := CopyBufferSize
                                  else CopySize := ACount;
-      R := LZ4FCheck(sLZ4F_compressUpdate, LZ4F_compressUpdate(FContext, FStreamOutBuffer, FStreamOutBufferSize, BufferIn, CopySize, @FPreferences));
+      // nil = default options: LZ4 must not expect that the caller's buffer stays unchanged after this call
+      R := LZ4FCheck(sLZ4F_compressUpdate, LZ4F_compressUpdate(FContext, FStreamOutBuffer, FStreamOutBufferSize, BufferIn, CopySize, nil));
       if R > 0 then
         FDest.WriteBuffer(FStreamOutBuffer^, R);
       Dec(ACount, CopySize);
       Inc(BufferIn, CopySize);
-      Inc(Result, CopySize);
     end;
+
+  FFinished := False;
 end;
 
 //**************************************************************************************************
@@ -369,11 +532,17 @@ begin
           FStreamInBufferAvailableSize := FSource.Read(FStreamInBuffer^, FStreamInBufferSize);
           FStreamInBufferPos := FStreamInBuffer;
         end;
-      if FStreamInBufferAvailableSize = 0 then Break;
+      if FStreamInBufferAvailableSize = 0 then
+        begin
+          if FInsideFrame then
+            raise EReadError.CreateRes(@SIncompleteData);
+          Break;
+        end;
 
       Read := FStreamInBufferAvailableSize;
       AvailableOutSize := FStreamOutBufferSize - FStreamOutBufferAvailableSize;
-      LZ4FCheck(sLZ4F_decompress, LZ4F_decompress(FContext, FStreamOutBuffer, AvailableOutSize, FStreamInBufferPos, Read, nil));
+      FInsideFrame := LZ4FCheck(sLZ4F_decompress,
+        LZ4F_decompress(FContext, FStreamOutBuffer, AvailableOutSize, FStreamInBufferPos, Read, nil)) <> 0; // 0 = end of a frame
       Inc(FStreamInBufferPos, Read);
       FStreamInBufferAvailableSize := FStreamInBufferAvailableSize - Read;
       FStreamOutBufferPos := FStreamOutBuffer;

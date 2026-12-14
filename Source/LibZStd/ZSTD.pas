@@ -176,7 +176,7 @@ type
 //         False = cancelled or failed; ADest then holds incomplete data and the caller should discard it.
 //                 - Cancelled: AIsCancelled (optional, called between 64 KB chunks) returned True;
 //                   ZSTDLastError is then empty.
-//                 - Failed: invalid parameters, corrupt input, I/O error, out of memory...;
+//                 - Failed: invalid parameters, corrupt or incomplete input, I/O error, out of memory...;
 //                   ZSTDLastError holds the reason.
 // Safe to call from a background thread as long as the AIsCancelled callback is.
 function ZSTDCompressStream(ASource, ADest: TStream; const AOption: TZSTDCompressOptions; ACount: Int64 = 0;
@@ -202,12 +202,15 @@ type
     function Seek(const AOffset: Int64; AOrigin: TSeekOrigin): Int64; override;
     function Read(var ABuffer; ACount: Longint): Longint; override;
     function Write(const ABuffer; ACount: Longint): Longint; override;
+    procedure Finish; // Writes the end of the compressed data. Destroy does it too if this wasn't called, but an error
+                      // raised in Destroy leaks the object, so call this first. Nothing can be written after it.
   private
     FDest: TStream;
     FOptions: TZSTDCompressOptions;
     FStreamOutBufferSize: size_t;
     FStreamOutBuffer: Pointer;
     FStream: ZSTD_CStream;
+    FFinished: Boolean; // finished, failed or abandoned: Destroy must not write to FDest
   end;
 
   TZSTDDecompressStream = class(TStream)
@@ -231,6 +234,7 @@ type
     FOutput: ZSTD_outBuffer;
     FStream: ZSTD_DStream;
     FSeekBuffer: Pointer;
+    FInsideFrame: Boolean; // the source must not end now
   end;
 
 implementation
@@ -238,8 +242,13 @@ implementation
 const
   CopyBufferSize = 65536;
 
+resourcestring
+  SAlreadyFinished = 'Cannot write: the compressed data is already finished, or an earlier write failed';
+  SIncompleteData = 'The compressed data is incomplete: it ends in the middle of a frame';
+
 threadvar
-  GZSTDLastError: string;
+  // Not a string: Delphi doesn't free those when a thread ends
+  GZSTDLastError: array[0..511] of Char;
 
 function ZSTDLastError: string;
 begin
@@ -257,7 +266,7 @@ function DoCompressStream(ASource, ADest: TStream; const AOption: TZSTDCompressO
   const AIsCancelled: TFunc<Boolean>): Boolean;
 var
   Buffer: Pointer;
-  CompressStream: TStream;
+  CompressStream: TZSTDCompressStream;
   FullStream: Boolean;
   Read: Integer;
 begin
@@ -287,8 +296,10 @@ begin
               if ACount = 0 then Break;
             end;
         end;
+      CompressStream.Finish;
       Result := True;
     finally
+      CompressStream.FFinished := True; // cancelled or failed: write nothing more to ADest
       CompressStream.Free;
     end;
   finally
@@ -341,7 +352,7 @@ end;
 
 procedure SetLastErrorFromException(E: Exception);
 begin
-  GZSTDLastError := E.ClassName + ': ' + E.Message;
+  StrPLCopy(GZSTDLastError, E.ClassName + ': ' + E.Message, Length(GZSTDLastError) - 1);
 end;
 
 function ZSTDCompressStream(ASource, ADest: TStream; const AOption: TZSTDCompressOptions; ACount: Int64 = 0;
@@ -699,35 +710,41 @@ begin
 end;
 
 destructor TZSTDCompressStream.Destroy;
+begin
+  try
+    Finish;
+  finally
+    if Assigned(FStream) then
+      ZSTD_freeCStream(FStream);
+    if Assigned(FStreamOutBuffer) then
+      FreeMem(FStreamOutBuffer);
+  end;
+  inherited Destroy;
+end;
+
+procedure TZSTDCompressStream.Finish;
 var
   Input: ZSTD_inBuffer;
   Output: ZSTD_outBuffer;
   R: size_t;
 begin
-  try
-    if Assigned(FStream) then
-      try
-        Input.src := nil;
-        Input.size := 0;
-        Input.pos := 0;
-        while True do
-          begin
-            Output.dst := FStreamOutBuffer;
-            Output.size := FStreamOutBufferSize;
-            Output.pos := 0;
-            R := ZSTDCheck(sZSTD_compressStream2, ZSTD_compressStream2(FStream, Output, Input, ZSTD_e_end));
-            if Output.pos > 0 then
-              FDest.WriteBuffer(FStreamOutBuffer^, Output.pos);
-            if R = 0 then Break;
-          end;
-      finally
-        ZSTD_freeCStream(FStream);
-      end;
-  finally
-    if Assigned(FStreamOutBuffer) then
-      FreeMem(FStreamOutBuffer);
-  end;
-  inherited Destroy;
+  if FFinished then Exit;
+  FFinished := True; // also when something below fails
+  if not Assigned(FStream) then Exit; // nothing was written
+
+  Input.src := nil;
+  Input.size := 0;
+  Input.pos := 0;
+  while True do
+    begin
+      Output.dst := FStreamOutBuffer;
+      Output.size := FStreamOutBufferSize;
+      Output.pos := 0;
+      R := ZSTDCheck(sZSTD_compressStream2, ZSTD_compressStream2(FStream, Output, Input, ZSTD_e_end));
+      if Output.pos > 0 then
+        FDest.WriteBuffer(FStreamOutBuffer^, Output.pos);
+      if R = 0 then Break;
+    end;
 end;
 
 function TZSTDCompressStream.Seek(const AOffset: Int64; AOrigin: TSeekOrigin): Int64;
@@ -751,6 +768,9 @@ var
 begin
   Result := ACount;
   if ACount = 0 then Exit;
+  if FFinished then
+    raise EWriteError.CreateRes(@SAlreadyFinished);
+  FFinished := True; // stays so if something below fails: a frame with missing data can't be continued
 
   if not Assigned(FStreamOutBuffer) then
     begin
@@ -799,6 +819,8 @@ begin
       if Output.pos > 0 then
         FDest.WriteBuffer(FStreamOutBuffer^, Output.pos);
     end;
+
+  FFinished := False;
 end;
 
 //**************************************************************************************************
@@ -869,6 +891,8 @@ var
   AvailableCount: size_t;
   Buffer: PByte;
   Source: PByte;
+  InputPos: size_t;
+  R: size_t;
 begin
   Result := 0;
   if ACount = 0 then Exit;
@@ -928,8 +952,17 @@ begin
           FInput.pos := 0;
         end;
 
-      ZSTDCheck(sZSTD_decompressStream, ZSTD_decompressStream(FStream, FOutput, FInput));
-      if (FOutput.pos = 0) and (FInput.size = 0) then Break;
+      InputPos := FInput.pos;
+      R := ZSTDCheck(sZSTD_decompressStream, ZSTD_decompressStream(FStream, FOutput, FInput));
+      // 0 = end of a frame. Without any progress the result only tells what the next frame would need.
+      if (FInput.pos <> InputPos) or (FOutput.pos > 0) then
+        FInsideFrame := R <> 0;
+      if (FOutput.pos = 0) and (FInput.size = 0) then
+        begin
+          if FInsideFrame then
+            raise EReadError.CreateRes(@SIncompleteData);
+          Break;
+        end;
     end;
 end;
 

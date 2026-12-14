@@ -58,7 +58,7 @@ unit LZ4Lib;
   It is delivered through a companion API, declared in lz4frame.h.
 *)
 
-{ $DEFINE STATIC_LINKING}
+{ $DEFINE LZ4_STATIC_LINKING}
 
 interface
 
@@ -67,7 +67,7 @@ uses
 
 {$Z4}
 
-{$IFDEF STATIC_LINKING}
+{$IFDEF LZ4_STATIC_LINKING}
 const
   LZ4DllName = 'liblz4.dll';
 {$ELSE}
@@ -76,70 +76,70 @@ var
 {$ENDIF}
 
 const
-  sLZ4_versionNumber = 'LZ4_versionNumber';
-  sLZ4_versionString = 'LZ4_versionString';
-  sLZ4_compress_default = 'LZ4_compress_default';
-  sLZ4_decompress_safe = 'LZ4_decompress_safe';
+  sLZ4_versionNumber                 = 'LZ4_versionNumber';
+  sLZ4_versionString                 = 'LZ4_versionString';
+  sLZ4_compress_default              = 'LZ4_compress_default';
+  sLZ4_decompress_safe               = 'LZ4_decompress_safe';
 
-  sLZ4_compressBound = 'LZ4_compressBound';
-  sLZ4_compress_fast = 'LZ4_compress_fast';
-  sLZ4_sizeofState = 'LZ4_sizeofState';
-  sLZ4_compress_fast_extState = 'LZ4_compress_fast_extState';
-  sLZ4_compress_destSize = 'LZ4_compress_destSize';
-  sLZ4_decompress_fast = 'LZ4_decompress_fast';
-  sLZ4_decompress_safe_partial = 'LZ4_decompress_safe_partial';
-  sLZ4_createStream = 'LZ4_createStream';
-  sLZ4_freeStream = 'LZ4_freeStream';
-  sLZ4_resetStream = 'LZ4_resetStream';
-  sLZ4_loadDict = 'LZ4_loadDict';
-  sLZ4_compress_fast_continue = 'LZ4_compress_fast_continue';
-  sLZ4_saveDict = 'LZ4_saveDict';
-  sLZ4_createStreamDecode = 'LZ4_createStreamDecode';
-  sLZ4_freeStreamDecode = 'LZ4_freeStreamDecode';
-  sLZ4_setStreamDecode = 'LZ4_setStreamDecode';
-  sLZ4_decoderRingBufferSize = 'LZ4_decoderRingBufferSize';
-  sLZ4_decompress_safe_continue = 'LZ4_decompress_safe_continue';
-  sLZ4_decompress_fast_continue = 'LZ4_decompress_fast_continue';
-  sLZ4_decompress_safe_usingDict = 'LZ4_decompress_safe_usingDict';
-  sLZ4_decompress_fast_usingDict = 'LZ4_decompress_fast_usingDict';
+  sLZ4_compressBound                 = 'LZ4_compressBound';
+  sLZ4_compress_fast                 = 'LZ4_compress_fast';
+  sLZ4_sizeofState                   = 'LZ4_sizeofState';
+  sLZ4_compress_fast_extState        = 'LZ4_compress_fast_extState';
+  sLZ4_compress_destSize             = 'LZ4_compress_destSize';
+  sLZ4_decompress_fast               = 'LZ4_decompress_fast';
+  sLZ4_decompress_safe_partial       = 'LZ4_decompress_safe_partial';
+  sLZ4_createStream                  = 'LZ4_createStream';
+  sLZ4_freeStream                    = 'LZ4_freeStream';
+  sLZ4_resetStream                   = 'LZ4_resetStream';
+  sLZ4_loadDict                      = 'LZ4_loadDict';
+  sLZ4_compress_fast_continue        = 'LZ4_compress_fast_continue';
+  sLZ4_saveDict                      = 'LZ4_saveDict';
+  sLZ4_createStreamDecode            = 'LZ4_createStreamDecode';
+  sLZ4_freeStreamDecode              = 'LZ4_freeStreamDecode';
+  sLZ4_setStreamDecode               = 'LZ4_setStreamDecode';
+  sLZ4_decoderRingBufferSize         = 'LZ4_decoderRingBufferSize';
+  sLZ4_decompress_safe_continue      = 'LZ4_decompress_safe_continue';
+  sLZ4_decompress_fast_continue      = 'LZ4_decompress_fast_continue';
+  sLZ4_decompress_safe_usingDict     = 'LZ4_decompress_safe_usingDict';
+  sLZ4_decompress_fast_usingDict     = 'LZ4_decompress_fast_usingDict';
 
-  sLZ4_compress_HC = 'LZ4_compress_HC';
-  sLZ4_sizeofStateHC = 'LZ4_sizeofStateHC';
-  sLZ4_compress_HC_extStateHC = 'LZ4_compress_HC_extStateHC';
-  sLZ4_createStreamHC = 'LZ4_createStreamHC';
-  sLZ4_freeStreamHC = 'LZ4_freeStreamHC';
-  sLZ4_resetStreamHC = 'LZ4_resetStreamHC';
-  sLZ4_loadDictHC = 'LZ4_loadDictHC';
-  sLZ4_compress_HC_continue = 'LZ4_compress_HC_continue';
-  sLZ4_saveDictHC = 'LZ4_saveDictHC';
+  sLZ4_compress_HC                   = 'LZ4_compress_HC';
+  sLZ4_sizeofStateHC                 = 'LZ4_sizeofStateHC';
+  sLZ4_compress_HC_extStateHC        = 'LZ4_compress_HC_extStateHC';
+  sLZ4_createStreamHC                = 'LZ4_createStreamHC';
+  sLZ4_freeStreamHC                  = 'LZ4_freeStreamHC';
+  sLZ4_resetStreamHC                 = 'LZ4_resetStreamHC';
+  sLZ4_loadDictHC                    = 'LZ4_loadDictHC';
+  sLZ4_compress_HC_continue          = 'LZ4_compress_HC_continue';
+  sLZ4_saveDictHC                    = 'LZ4_saveDictHC';
 
-  sLZ4F_isError = 'LZ4F_isError';
-  sLZ4F_getErrorName = 'LZ4F_getErrorName';
-  sLZ4F_compressionLevel_max = 'LZ4F_compressionLevel_max';
-  sLZ4F_compressFrameBound = 'LZ4F_compressFrameBound';
-  sLZ4F_compressFrame = 'LZ4F_compressFrame';
-  sLZ4F_getVersion = 'LZ4F_getVersion';
-  sLZ4F_createCompressionContext = 'LZ4F_createCompressionContext';
-  sLZ4F_freeCompressionContext = 'LZ4F_freeCompressionContext';
-  sLZ4F_compressBegin = 'LZ4F_compressBegin';
-  sLZ4F_compressBound = 'LZ4F_compressBound';
-  sLZ4F_compressUpdate = 'LZ4F_compressUpdate';
-  sLZ4F_flush = 'LZ4F_flush';
-  sLZ4F_compressEnd = 'LZ4F_compressEnd';
-  sLZ4F_createDecompressionContext = 'LZ4F_createDecompressionContext';
-  sLZ4F_freeDecompressionContext = 'LZ4F_freeDecompressionContext';
-  sLZ4F_getFrameInfo = 'LZ4F_getFrameInfo';
-  sLZ4F_decompress = 'LZ4F_decompress';
-  sLZ4F_resetDecompressionContext = 'LZ4F_resetDecompressionContext';
+  sLZ4F_isError                      = 'LZ4F_isError';
+  sLZ4F_getErrorName                 = 'LZ4F_getErrorName';
+  sLZ4F_compressionLevel_max         = 'LZ4F_compressionLevel_max';
+  sLZ4F_compressFrameBound           = 'LZ4F_compressFrameBound';
+  sLZ4F_compressFrame                = 'LZ4F_compressFrame';
+  sLZ4F_getVersion                   = 'LZ4F_getVersion';
+  sLZ4F_createCompressionContext     = 'LZ4F_createCompressionContext';
+  sLZ4F_freeCompressionContext       = 'LZ4F_freeCompressionContext';
+  sLZ4F_compressBegin                = 'LZ4F_compressBegin';
+  sLZ4F_compressBound                = 'LZ4F_compressBound';
+  sLZ4F_compressUpdate               = 'LZ4F_compressUpdate';
+  sLZ4F_flush                        = 'LZ4F_flush';
+  sLZ4F_compressEnd                  = 'LZ4F_compressEnd';
+  sLZ4F_createDecompressionContext   = 'LZ4F_createDecompressionContext';
+  sLZ4F_freeDecompressionContext     = 'LZ4F_freeDecompressionContext';
+  sLZ4F_getFrameInfo                 = 'LZ4F_getFrameInfo';
+  sLZ4F_decompress                   = 'LZ4F_decompress';
+  sLZ4F_resetDecompressionContext    = 'LZ4F_resetDecompressionContext';
 
 type
   unsigned = DWORD;
   int = Integer;
 
 (**< library version number; useful to check dll version *)
-function LZ4_versionNumber: int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_versionNumber;{$ENDIF}
+function LZ4_versionNumber: int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_versionNumber;{$ENDIF}
 (**< library version string; unseful to check dll version *)
-function LZ4_versionString: PAnsiChar; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_versionString;{$ENDIF}
+function LZ4_versionString: PAnsiChar; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_versionString;{$ENDIF}
 
 (*-************************************
 *  Tuning parameter
@@ -172,7 +172,7 @@ const
         dstCapacity : size of buffer 'dst' (which must be already allocated)
         return  : the number of bytes written into buffer 'dst' (necessarily <= dstCapacity)
                   or 0 if compression fails *)
-function LZ4_compress_default(src, dst: Pointer; srcSize, dstCapacity: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_default;{$ENDIF}
+function LZ4_compress_default(src, dst: Pointer; srcSize, dstCapacity: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_default;{$ENDIF}
 
 (*! LZ4_decompress_safe() :
     compressedSize : is the exact complete size of the compressed block.
@@ -182,7 +182,7 @@ function LZ4_compress_default(src, dst: Pointer; srcSize, dstCapacity: int): int
              If the source stream is detected malformed, the function will stop decoding and return a negative result.
              This function is protected against malicious data packets.
 *)
-function LZ4_decompress_safe(src, dst: Pointer; compressedSize, dstCapacity: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe;{$ENDIF}
+function LZ4_decompress_safe(src, dst: Pointer; compressedSize, dstCapacity: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe;{$ENDIF}
 
 (*-************************************
 *  Advanced Functions
@@ -203,7 +203,7 @@ LZ4_compressBound() :
         return : maximum output size in a "worst case" scenario
               or 0, if input size is incorrect (too large or negative)
 *)
-function LZ4_compressBound(inputSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compressBound;{$ENDIF}
+function LZ4_compressBound(inputSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compressBound;{$ENDIF}
 
 (*!
 LZ4_compress_fast() :
@@ -213,7 +213,7 @@ LZ4_compress_fast() :
     An acceleration value of "1" is the same as regular LZ4_compress_default()
     Values <= 0 will be replaced by ACCELERATION_DEFAULT (currently == 1, see lz4.c).
 *)
-function LZ4_compress_fast(src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_fast;{$ENDIF}
+function LZ4_compress_fast(src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_fast;{$ENDIF}
 
 (*!
 LZ4_compress_fast_extState() :
@@ -222,8 +222,8 @@ LZ4_compress_fast_extState() :
     and allocate it on 8-bytes boundaries (using malloc() typically).
     Then, provide this buffer as 'void* state' to compression function.
 *)
-function LZ4_sizeofState: int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_sizeofState;{$ENDIF}
-function LZ4_compress_fast_extState(state, src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_fast_extState;{$ENDIF}
+function LZ4_sizeofState: int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_sizeofState;{$ENDIF}
+function LZ4_compress_fast_extState(state, src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_fast_extState;{$ENDIF}
 
 (*! LZ4_compress_destSize() :
  *  Reverse the logic : compresses as much data as possible from 'src' buffer
@@ -237,7 +237,7 @@ function LZ4_compress_fast_extState(state, src, dst: Pointer; srcSize, dstCapaci
  * @return : Nb bytes written into 'dst' (necessarily <= targetDestSize)
  *           or 0 if compression fails.
 *)
-function LZ4_compress_destSize(src, dst: Pointer; var srcSizePtr: int; targetDstSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_destSize;{$ENDIF}
+function LZ4_compress_destSize(src, dst: Pointer; var srcSizePtr: int; targetDstSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_destSize;{$ENDIF}
 
 (*! LZ4_decompress_fast() : **unsafe!**
  *  This function used to be a bit faster than LZ4_decompress_safe(),
@@ -258,7 +258,7 @@ function LZ4_compress_destSize(src, dst: Pointer; var srcSizePtr: int; targetDst
  *         reads from 'src' may underflow.
  *         Use this function in trusted environment **only**.
  *)
-function LZ4_decompress_fast(src, dst: Pointer; originalSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_fast;{$ENDIF}
+function LZ4_decompress_fast(src, dst: Pointer; originalSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_fast;{$ENDIF}
 
 (*! LZ4_decompress_safe_partial() :
  *  Decompress an LZ4 compressed block, of size 'srcSize' at position 'src',
@@ -284,7 +284,7 @@ function LZ4_decompress_fast(src, dst: Pointer; originalSize: int): int; {$IFDEF
  *           This is no longer necessary.
  *           The function nonetheless keeps its signature, in an effort to not break API.
  *)
-function LZ4_decompress_safe_partial(src, dst: Pointer; srcSize, targetOutputSize, dstCapacity: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe_partial;{$ENDIF}
+function LZ4_decompress_safe_partial(src, dst: Pointer; srcSize, targetOutputSize, dstCapacity: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe_partial;{$ENDIF}
 
 (*-*********************************************
 *  Streaming Compression Functions
@@ -298,14 +298,14 @@ type
  *  LZ4_createStream() will allocate and initialize an `LZ4_stream_t` structure.
  *  LZ4_freeStream() releases its memory.
  *)
-function LZ4_createStream: LZ4_stream_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_createStream;{$ENDIF}
-function LZ4_freeStream(streamPtr: LZ4_stream_t): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_freeStream;{$ENDIF}
+function LZ4_createStream: LZ4_stream_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_createStream;{$ENDIF}
+function LZ4_freeStream(streamPtr: LZ4_stream_t): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_freeStream;{$ENDIF}
 
 (*! LZ4_resetStream() :
  *  An LZ4_stream_t structure can be allocated once and re-used multiple times.
  *  Use this function to start compressing a new stream.
  *)
-procedure LZ4_resetStream(streamPtr: LZ4_stream_t); {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_resetStream;{$ENDIF}
+procedure LZ4_resetStream(streamPtr: LZ4_stream_t); {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_resetStream;{$ENDIF}
 
 (*! LZ4_loadDict() :
  *  Use this function to load a static dictionary into LZ4_stream_t.
@@ -313,7 +313,7 @@ procedure LZ4_resetStream(streamPtr: LZ4_stream_t); {$IFDEF STATIC_LINKING}cdecl
  *  Loading a size of 0 is allowed, and is the same as reset.
  * @return : dictionary size, in bytes (necessarily <= 64 KB)
  *)
-function LZ4_loadDict(streamPtr: LZ4_stream_t; dictionary: Pointer; dictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_loadDict;{$ENDIF}
+function LZ4_loadDict(streamPtr: LZ4_stream_t; dictionary: Pointer; dictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_loadDict;{$ENDIF}
 
 (*! LZ4_compress_fast_continue() :
  *  Compress 'src' content using data from previously compressed blocks, for better compression ratio.
@@ -338,7 +338,7 @@ function LZ4_loadDict(streamPtr: LZ4_stream_t; dictionary: Pointer; dictSize: in
  *
  *  Note 5 : After an error, the stream status is invalid, it can only be reset or freed.
  *)
-function LZ4_compress_fast_continue(streamPtr: LZ4_stream_t; src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_fast_continue;{$ENDIF}
+function LZ4_compress_fast_continue(streamPtr: LZ4_stream_t; src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_fast_continue;{$ENDIF}
 
 (*! LZ4_saveDict() :
  *  If last 64KB data cannot be guaranteed to remain available at its current memory location,
@@ -347,7 +347,7 @@ function LZ4_compress_fast_continue(streamPtr: LZ4_stream_t; src, dst: Pointer; 
  *  but is much faster, because LZ4_saveDict() doesn't need to rebuild tables.
  * @return : saved dictionary size in bytes (necessarily <= maxDictSize), or 0 if error.
  *)
-function LZ4_saveDict(streamPtr: LZ4_stream_t; safeBuffer: Pointer; dictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_saveDict;{$ENDIF}
+function LZ4_saveDict(streamPtr: LZ4_stream_t; safeBuffer: Pointer; dictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_saveDict;{$ENDIF}
 
 (*-**********************************************
 *  Streaming Decompression Functions
@@ -362,8 +362,8 @@ type
  *  creation / destruction of streaming decompression tracking context.
  *  A tracking context can be re-used multiple times.
  *)
-function LZ4_createStreamDecode: LZ4_streamDecode_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_createStreamDecode;{$ENDIF}
-function LZ4_freeStreamDecode(LZ4_stream: LZ4_streamDecode_t): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_freeStreamDecode;{$ENDIF}
+function LZ4_createStreamDecode: LZ4_streamDecode_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_createStreamDecode;{$ENDIF}
+function LZ4_freeStreamDecode(LZ4_stream: LZ4_streamDecode_t): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_freeStreamDecode;{$ENDIF}
 
 (*! LZ4_setStreamDecode() :
  *  An LZ4_streamDecode_t context can be allocated once and re-used multiple times.
@@ -372,7 +372,7 @@ function LZ4_freeStreamDecode(LZ4_stream: LZ4_streamDecode_t): int; {$IFDEF STAT
  *  Dictionary is presumed stable : it must remain accessible and unmodified during next decompression.
  * @return : 1 if OK, 0 if error
  *)
-function LZ4_setStreamDecode(LZ4_streamDecode: LZ4_streamDecode_t; dictionary: Pointer; dictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_setStreamDecode;{$ENDIF}
+function LZ4_setStreamDecode(LZ4_streamDecode: LZ4_streamDecode_t; dictionary: Pointer; dictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_setStreamDecode;{$ENDIF}
 
 (*! LZ4_decoderRingBufferSize() : v1.8.2
  *  Note : in a ring buffer scenario (optional),
@@ -385,7 +385,7 @@ function LZ4_setStreamDecode(LZ4_streamDecode: LZ4_streamDecode_t; dictionary: P
  * @return : minimum ring buffer size,
  *           or 0 if there is an error (invalid maxBlockSize).
  *)
-function LZ4_decoderRingBufferSize(maxBlockSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decoderRingBufferSize;{$ENDIF}
+function LZ4_decoderRingBufferSize(maxBlockSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decoderRingBufferSize;{$ENDIF}
 
 function LZ4_DECODER_RING_BUFFER_SIZE(mbs: unsigned): unsigned; inline; (* for static allocation; mbs presumed valid *)
 //#define LZ4_DECODER_RING_BUFFER_SIZE(mbs) (65536 + 14 + (mbs))  /* for static allocation; mbs presumed valid */
@@ -415,8 +415,8 @@ function LZ4_DECODER_RING_BUFFER_SIZE(mbs: unsigned): unsigned; inline; (* for s
  *  save the last 64KB of decoded data into a safe buffer where it can't be modified during decompression,
  *  then indicate where this data is saved using LZ4_setStreamDecode(), before decompressing next block.
 *)
-function LZ4_decompress_safe_continue(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; srcSize, dstCapacity: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe_continue;{$ENDIF}
-function LZ4_decompress_fast_continue(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; originalSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_fast_continue;{$ENDIF}
+function LZ4_decompress_safe_continue(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; srcSize, dstCapacity: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe_continue;{$ENDIF}
+function LZ4_decompress_fast_continue(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; originalSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_fast_continue;{$ENDIF}
 
 (*! LZ4_decompress_*_usingDict() :
  *  These decoding functions work the same as
@@ -424,8 +424,8 @@ function LZ4_decompress_fast_continue(LZ4_streamDecode: LZ4_streamDecode_t; src,
  *  They are stand-alone, and don't need an LZ4_streamDecode_t structure.
  *  Dictionary is presumed stable : it must remain accessible and unmodified during next decompression.
  *)
-function LZ4_decompress_safe_usingDict(src, dst: Pointer; srcSize, dstCapcity: int; dictStart: Pointer; dictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe_usingDict;{$ENDIF}
-function LZ4_decompress_fast_usingDict(src, dst: Pointer; originalSize: int; dictStart: Pointer; dictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_fast_usingDict;{$ENDIF}
+function LZ4_decompress_safe_usingDict(src, dst: Pointer; srcSize, dstCapcity: int; dictStart: Pointer; dictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_safe_usingDict;{$ENDIF}
+function LZ4_decompress_fast_usingDict(src, dst: Pointer; originalSize: int; dictStart: Pointer; dictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_decompress_fast_usingDict;{$ENDIF}
 
 (*
     LZ4 HC - High Compression Mode of LZ4
@@ -480,7 +480,7 @@ const
  * @return : the number of bytes written into 'dst'
  *           or 0 if compression fails.
  *)
-function LZ4_compress_HC(src, dst: Pointer; srcSize, dstCapacity, compressionLevel: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_HC;{$ENDIF}
+function LZ4_compress_HC(src, dst: Pointer; srcSize, dstCapacity, compressionLevel: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_HC;{$ENDIF}
 
 (* Note :
  *   Decompression functions are provided within "lz4.h" (BSD license)
@@ -492,8 +492,8 @@ function LZ4_compress_HC(src, dst: Pointer; srcSize, dstCapacity, compressionLev
  * `state` size is provided by LZ4_sizeofStateHC().
  *  Memory segment must be aligned on 8-bytes boundaries (which a normal malloc() should do properly).
  *)
-function LZ4_sizeofStateHC: int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_sizeofStateHC;{$ENDIF}
-function LZ4_compress_HC_extStateHC(state, src, dst: Pointer; srcSize, maxDstSize, compressionLevel: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_HC_extStateHC;{$ENDIF}
+function LZ4_sizeofStateHC: int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_sizeofStateHC;{$ENDIF}
+function LZ4_compress_HC_extStateHC(state, src, dst: Pointer; srcSize, maxDstSize, compressionLevel: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_HC_extStateHC;{$ENDIF}
 
 (*-************************************
  *  Streaming Compression
@@ -510,15 +510,15 @@ type
  *  Existing states can be re-used several times, using LZ4_resetStreamHC().
  *  These methods are API and ABI stable, they can be used in combination with a DLL.
  *)
-function LZ4_createStreamHC: LZ4_streamHC_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_createStreamHC;{$ENDIF}
-function LZ4_freeStreamHC(streamHCPtr: LZ4_streamHC_t): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_freeStreamHC;{$ENDIF}
+function LZ4_createStreamHC: LZ4_streamHC_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_createStreamHC;{$ENDIF}
+function LZ4_freeStreamHC(streamHCPtr: LZ4_streamHC_t): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_freeStreamHC;{$ENDIF}
 
-procedure LZ4_resetStreamHC(streamHCPtr: LZ4_streamHC_t; compressionLevel: int); {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_resetStreamHC;{$ENDIF}
-function LZ4_loadDictHC(streamHCPtr: LZ4_streamHC_t; dictionary: Pointer; dictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_loadDictHC;{$ENDIF}
+procedure LZ4_resetStreamHC(streamHCPtr: LZ4_streamHC_t; compressionLevel: int); {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_resetStreamHC;{$ENDIF}
+function LZ4_loadDictHC(streamHCPtr: LZ4_streamHC_t; dictionary: Pointer; dictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_loadDictHC;{$ENDIF}
 
-function LZ4_compress_HC_continue(streamHCPtr: LZ4_streamHC_t; src, dst: Pointer; srcSize, maxDstSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_HC_continue;{$ENDIF}
+function LZ4_compress_HC_continue(streamHCPtr: LZ4_streamHC_t; src, dst: Pointer; srcSize, maxDstSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_compress_HC_continue;{$ENDIF}
 
-function LZ4_saveDictHC(streamHCPtr: LZ4_streamHC_t; safeBuffer: Pointer; maxDictSize: int): int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_saveDictHC;{$ENDIF}
+function LZ4_saveDictHC(streamHCPtr: LZ4_streamHC_t; safeBuffer: Pointer; maxDictSize: int): int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4_saveDictHC;{$ENDIF}
 
 (*
   These functions compress data in successive blocks of any size, using previous blocks as dictionary.
@@ -630,13 +630,20 @@ LZ4_DEPRECATED("use LZ4_resetStreamHC() instead") LZ4LIB_API  int   LZ4_resetStr
 type
   LZ4F_errorCode_t = type size_t;
 
+  ELZ4FException = class(Exception)
+  public
+    constructor Create(const AFunctionName: string; ACode: ssize_t);
+  private
+    FCode: ssize_t;
+  end;
+
 procedure LZ4FError(const AFunctionName: string; ACode: LZ4F_errorCode_t);
 function LZ4FCheck(const AFunctionName: string; ACode: size_t): size_t;
 
 (**< tells when a function result is an error code *)
-function LZ4F_isError(code: LZ4F_errorCode_t): unsigned; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_isError;{$ENDIF}
+function LZ4F_isError(code: LZ4F_errorCode_t): unsigned; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_isError;{$ENDIF}
 (**< return error code string; for debugging *)
-function LZ4F_getErrorName(code: LZ4F_errorCode_t): PAnsiChar; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_getErrorName;{$ENDIF}
+function LZ4F_getErrorName(code: LZ4F_errorCode_t): PAnsiChar; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_getErrorName;{$ENDIF}
 
 (*-************************************
  *  Frame compression types
@@ -730,7 +737,7 @@ typedef LZ4F_contentChecksum_t contentChecksum_t;
 *  Simple compression function
 ***********************************)
 
-function LZ4F_compressionLevel_max: int; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressionLevel_max;{$ENDIF}
+function LZ4F_compressionLevel_max: int; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressionLevel_max;{$ENDIF}
 
 (*! LZ4F_compressFrameBound() :
  *  Returns the maximum possible compressed size with LZ4F_compressFrame() given srcSize and preferences.
@@ -738,7 +745,7 @@ function LZ4F_compressionLevel_max: int; {$IFDEF STATIC_LINKING}cdecl; external 
  *  Note : this result is only usable with LZ4F_compressFrame().
  *         It may also be used with LZ4F_compressUpdate() _if no flush() operation_ is performed.
  *)
-function LZ4F_compressFrameBound(srcSize: size_t; preferencesPtr: PLZ4F_preferences_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressFrameBound;{$ENDIF}
+function LZ4F_compressFrameBound(srcSize: size_t; preferencesPtr: PLZ4F_preferences_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressFrameBound;{$ENDIF}
 
 (*! LZ4F_compressFrame() :
  *  Compress an entire srcBuffer into a valid LZ4 frame.
@@ -747,7 +754,7 @@ function LZ4F_compressFrameBound(srcSize: size_t; preferencesPtr: PLZ4F_preferen
  * @return : number of bytes written into dstBuffer.
  *           or an error code if it fails (can be tested using LZ4F_isError())
  *)
-function LZ4F_compressFrame(dstBuffer: Pointer; dstCapacity: size_t; srcBuffer: Pointer; srcSize: size_t; const preferencesPtr: LZ4F_preferences_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressFrame;{$ENDIF}
+function LZ4F_compressFrame(dstBuffer: Pointer; dstCapacity: size_t; srcBuffer: Pointer; srcSize: size_t; const preferencesPtr: LZ4F_preferences_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressFrame;{$ENDIF}
 
 (*-***********************************
 *  Advanced compression functions
@@ -767,7 +774,7 @@ type
 const
   LZ4F_VERSION = 100;    (* This number can be used to check for an incompatible API breaking change *)
 
-function LZ4F_getVersion: unsigned; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_getVersion;{$ENDIF}
+function LZ4F_getVersion: unsigned; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_getVersion;{$ENDIF}
 
 (*! LZ4F_createCompressionContext() :
  * The first thing to do is to create a compressionContext object, which will be used in all compression operations.
@@ -777,8 +784,8 @@ function LZ4F_getVersion: unsigned; {$IFDEF STATIC_LINKING}cdecl; external LZ4Dl
  * If @return != zero, there was an error during context creation.
  * Object can release its memory using LZ4F_freeCompressionContext();
  *)
-function LZ4F_createCompressionContext(out cctxPtr: LZ4F_cctx; version: unsigned): LZ4F_errorCode_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_createCompressionContext;{$ENDIF}
-function LZ4F_freeCompressionContext(cctx: LZ4F_cctx): LZ4F_errorCode_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_freeCompressionContext;{$ENDIF}
+function LZ4F_createCompressionContext(out cctxPtr: LZ4F_cctx; version: unsigned): LZ4F_errorCode_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_createCompressionContext;{$ENDIF}
+function LZ4F_freeCompressionContext(cctx: LZ4F_cctx): LZ4F_errorCode_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_freeCompressionContext;{$ENDIF}
 
 (*----    Compression    ----*)
 
@@ -792,7 +799,7 @@ const
  * @return : number of bytes written into dstBuffer for the header
  *           or an error code (which can be tested using LZ4F_isError())
  *)
-function LZ4F_compressBegin(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; prefsPtr: PLZ4F_preferences_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressBegin;{$ENDIF}
+function LZ4F_compressBegin(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; prefsPtr: PLZ4F_preferences_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressBegin;{$ENDIF}
 
 (*! LZ4F_compressBound() :
  *  Provides minimum dstCapacity required to guarantee compression success
@@ -805,7 +812,7 @@ function LZ4F_compressBegin(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: si
  *  Result is always the same for a srcSize and prefsPtr, so it can be trusted to size reusable buffers.
  *  When srcSize==0, LZ4F_compressBound() provides an upper bound for LZ4F_flush() and LZ4F_compressEnd() operations.
  *)
-function LZ4F_compressBound(srcSize: size_t; prefsPtr: PLZ4F_preferences_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressBound;{$ENDIF}
+function LZ4F_compressBound(srcSize: size_t; prefsPtr: PLZ4F_preferences_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressBound;{$ENDIF}
 
 (*! LZ4F_compressUpdate() :
  *  LZ4F_compressUpdate() can be called repetitively to compress as much data as necessary.
@@ -818,7 +825,7 @@ function LZ4F_compressBound(srcSize: size_t; prefsPtr: PLZ4F_preferences_t): siz
  * @return : number of bytes written into `dstBuffer` (it can be zero, meaning input data was just buffered).
  *           or an error code if it fails (which can be tested using LZ4F_isError())
  *)
-function LZ4F_compressUpdate(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; srcBuffer: Pointer; srcSize: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressUpdate;{$ENDIF}
+function LZ4F_compressUpdate(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; srcBuffer: Pointer; srcSize: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressUpdate;{$ENDIF}
 
 (*! LZ4F_flush() :
  *  When data must be generated and sent immediately, without waiting for a block to be completely filled,
@@ -828,7 +835,7 @@ function LZ4F_compressUpdate(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: s
  * @return : nb of bytes written into dstBuffer (can be zero, when there is no data stored within cctx)
  *           or an error code if it fails (which can be tested using LZ4F_isError())
  *)
-function LZ4F_flush(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_flush;{$ENDIF}
+function LZ4F_flush(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_flush;{$ENDIF}
 
 (*! LZ4F_compressEnd() :
  *  To properly finish an LZ4 frame, invoke LZ4F_compressEnd().
@@ -839,7 +846,7 @@ function LZ4F_flush(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cO
  *           or an error code if it fails (which can be tested using LZ4F_isError())
  *  A successful call to LZ4F_compressEnd() makes `cctx` available again for another compression task.
  *)
-function LZ4F_compressEnd(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressEnd;{$ENDIF}
+function LZ4F_compressEnd(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_compressEnd;{$ENDIF}
 
 (*-*********************************
 *  Decompression functions
@@ -865,8 +872,8 @@ type
  *  Result of LZ4F_freeDecompressionContext() indicates current state of decompressionContext when being released.
  *  That is, it should be == 0 if decompression has been completed fully and correctly.
  *)
-function LZ4F_createDecompressionContext(out dctxPtr: LZ4F_dctx; version: unsigned): LZ4F_errorCode_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_createDecompressionContext;{$ENDIF}
-function LZ4F_freeDecompressionContext(dctx: LZ4F_dctx): LZ4F_errorCode_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_freeDecompressionContext;{$ENDIF}
+function LZ4F_createDecompressionContext(out dctxPtr: LZ4F_dctx; version: unsigned): LZ4F_errorCode_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_createDecompressionContext;{$ENDIF}
+function LZ4F_freeDecompressionContext(dctx: LZ4F_dctx): LZ4F_errorCode_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_freeDecompressionContext;{$ENDIF}
 
 (*-***********************************
 *  Streaming decompression functions
@@ -893,7 +900,7 @@ function LZ4F_freeDecompressionContext(dctx: LZ4F_dctx): LZ4F_errorCode_t; {$IFD
  *  note 1 : in case of error, dctx is not modified. Decoding operation can resume from beginning safely.
  *  note 2 : frame parameters are *copied into* an already allocated LZ4F_frameInfo_t structure.
  *)
-function LZ4F_getFrameInfo(dctx: LZ4F_dctx; out frameInfoPtr: LZ4F_frameInfo_t; srcBuffer: Pointer; out srcSizePtr: size_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_getFrameInfo;{$ENDIF}
+function LZ4F_getFrameInfo(dctx: LZ4F_dctx; out frameInfoPtr: LZ4F_frameInfo_t; srcBuffer: Pointer; out srcSizePtr: size_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_getFrameInfo;{$ENDIF}
 
 (*! LZ4F_decompress() :
  *  Call this function repetitively to regenerate compressed data from `srcBuffer`.
@@ -924,7 +931,7 @@ function LZ4F_getFrameInfo(dctx: LZ4F_dctx; out frameInfoPtr: LZ4F_frameInfo_t; 
  *
  *  After a frame is fully decoded, dctx can be used again to decompress another frame.
  *)
-function LZ4F_decompress(dctx: LZ4F_dctx; dstBuffer: Pointer; var dstSizePtr: size_t; srcBuffer: Pointer; var srcSizePtr: size_t; dOptPtr: PLZ4F_decompressOptions_t): size_t; {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_decompress;{$ENDIF}
+function LZ4F_decompress(dctx: LZ4F_dctx; dstBuffer: Pointer; var dstSizePtr: size_t; srcBuffer: Pointer; var srcSizePtr: size_t; dOptPtr: PLZ4F_decompressOptions_t): size_t; {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_decompress;{$ENDIF}
 
 
 (*! LZ4F_resetDecompressionContext() : added in v1.8.0
@@ -932,28 +939,9 @@ function LZ4F_decompress(dctx: LZ4F_dctx; dstBuffer: Pointer; var dstSizePtr: si
  *  In which case, it's necessary to reset it, before re-using it.
  *  This method can also be used to abruptly stop any unfinished decompression,
  *  and start a new one using same context resources. *)
-procedure LZ4F_resetDecompressionContext(dctx: LZ4F_dctx); (* always successful *) {$IFDEF STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_resetDecompressionContext;{$ENDIF}
+procedure LZ4F_resetDecompressionContext(dctx: LZ4F_dctx); (* always successful *) {$IFDEF LZ4_STATIC_LINKING}cdecl; external LZ4DllName name sLZ4F_resetDecompressionContext;{$ENDIF}
 
 implementation
-
-type
-  ELZ4FException = class(Exception)
-  public
-    constructor Create(const AFunctionName: string; ACode: LZ4F_errorCode_t);
-  private
-    FCode: LZ4F_errorCode_t;
-  end;
-
-function GetExceptionMessage(const AFunctionName: string; ACode: LZ4F_errorCode_t): string;
-begin
-  Result := AFunctionName + ' failed with error ' + IntToStr(ssize_t(ACode)) + ': ' + string(LZ4F_getErrorName(ACode));
-end;
-
-constructor ELZ4FException.Create(const AFunctionName: string; ACode: LZ4F_errorCode_t);
-begin
-  FCode := ACode;
-  inherited Create(GetExceptionMessage(AFunctionName, ACode));
-end;
 
 const
   LZ4F_OK_NoError                         = 0;
@@ -978,13 +966,26 @@ const
   LZ4F_ERROR_frameDecoding_alreadyStarted = 19;
   LZ4F_ERROR_maxCode                      = 20;
 
+function GetExceptionMessage(const AFunctionName: string; ACode: ssize_t): string;
+begin
+  Result := AFunctionName + ' failed with error ' + IntToStr(ACode) + ': ' + string(LZ4F_getErrorName(size_t(ACode)));
+end;
+
+constructor ELZ4FException.Create(const AFunctionName: string; ACode: ssize_t);
+begin
+  FCode := ACode;
+  inherited Create(GetExceptionMessage(AFunctionName, ACode));
+end;
+
+// Errors are negative numbers returned as size_t. Without the explicit casts the Debug configuration
+// (range and overflow checking) raises ERangeError or EIntOverflow here instead of the real error.
 procedure LZ4FError(const AFunctionName: string; ACode: LZ4F_errorCode_t);
 begin
-  case -ACode of
+  case -ssize_t(ACode) of
     LZ4F_ERROR_allocation_failed:
-      raise EOutOfMemory.Create(GetExceptionMessage(AFunctionName, ACode));
+      raise EOutOfMemory.Create(GetExceptionMessage(AFunctionName, ssize_t(ACode)));
   else
-    raise ELZ4FException.Create(AFunctionName, ACode);
+    raise ELZ4FException.Create(AFunctionName, ssize_t(ACode));
   end;
 end;
 
@@ -1000,7 +1001,7 @@ begin
   Result := 65536 + 14 + mbs;
 end;
 
-{$IFNDEF STATIC_LINKING}
+{$IFNDEF LZ4_STATIC_LINKING}
 type
   TLZ4_versionNumber = function: int; cdecl;
   TLZ4_versionString = function: PAnsiChar; cdecl;
@@ -1026,7 +1027,7 @@ type
   TLZ4_decompress_safe_continue = function(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; srcSize, dstCapacity: int): int; cdecl;
   TLZ4_decompress_fast_continue = function(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; originalSize: int): int; cdecl;
   TLZ4_decompress_safe_usingDict = function(src, dst: Pointer; srcSize, dstCapcity: int; dictStart: Pointer; dictSize: int): int; cdecl;
-  TLZ4_decompress_fast_usingDict = function: unsigned; cdecl;
+  TLZ4_decompress_fast_usingDict = function(src, dst: Pointer; originalSize: int; dictStart: Pointer; dictSize: int): int; cdecl;
 
   TLZ4_compress_HC = function(src, dst: Pointer; srcSize, dstCapacity, compressionLevel: int): int; cdecl;
   TLZ4_sizeofStateHC = function: int; cdecl;
@@ -1123,58 +1124,60 @@ begin
     LZ4 := LoadLibraryW(PWideChar(LZ4DllName));
     if LZ4 = 0 then Exit;
 
-    @_LZ4_versionNumber := GetProcAddress(LZ4, sLZ4_versionNumber);
-    @_LZ4_versionString := GetProcAddress(LZ4, sLZ4_versionString);
-    @_LZ4_compress_default := GetProcAddress(LZ4, sLZ4_compress_default);
-    @_LZ4_decompress_safe := GetProcAddress(LZ4, sLZ4_decompress_safe);
-    @_LZ4_compressBound := GetProcAddress(LZ4, sLZ4_compressBound);
-    @_LZ4_compress_fast := GetProcAddress(LZ4, sLZ4_compress_fast);
-    @_LZ4_sizeofState := GetProcAddress(LZ4, sLZ4_sizeofState);
-    @_LZ4_compress_fast_extState := GetProcAddress(LZ4, sLZ4_compress_fast_extState);
-    @_LZ4_compress_destSize := GetProcAddress(LZ4, sLZ4_compress_destSize);
-    @_LZ4_decompress_fast := GetProcAddress(LZ4, sLZ4_decompress_fast);
-    @_LZ4_decompress_safe_partial := GetProcAddress(LZ4, sLZ4_decompress_safe_partial);
-    @_LZ4_createStream := GetProcAddress(LZ4, sLZ4_createStream);
-    @_LZ4_resetStream := GetProcAddress(LZ4, sLZ4_resetStream);
-    @_LZ4_loadDict := GetProcAddress(LZ4, sLZ4_loadDict);
-    @_LZ4_compress_fast_continue := GetProcAddress(LZ4, sLZ4_compress_fast_continue);
-    @_LZ4_saveDict := GetProcAddress(LZ4, sLZ4_saveDict);
-    @_LZ4_createStreamDecode := GetProcAddress(LZ4, sLZ4_createStreamDecode);
-    @_LZ4_freeStreamDecode := GetProcAddress(LZ4, sLZ4_freeStreamDecode);
-    @_LZ4_setStreamDecode := GetProcAddress(LZ4, sLZ4_setStreamDecode);
-    @_LZ4_decoderRingBufferSize := GetProcAddress(LZ4, sLZ4_decoderRingBufferSize);
-    @_LZ4_decompress_safe_continue := GetProcAddress(LZ4, sLZ4_decompress_safe_continue);
-    @_LZ4_decompress_fast_continue := GetProcAddress(LZ4, sLZ4_decompress_fast_continue);
-    @_LZ4_decompress_safe_usingDict := GetProcAddress(LZ4, sLZ4_decompress_safe_usingDict);
+    @_LZ4_versionNumber                 := GetProcAddress(LZ4, sLZ4_versionNumber);
+    @_LZ4_versionString                 := GetProcAddress(LZ4, sLZ4_versionString);
+    @_LZ4_compress_default              := GetProcAddress(LZ4, sLZ4_compress_default);
+    @_LZ4_decompress_safe               := GetProcAddress(LZ4, sLZ4_decompress_safe);
+    @_LZ4_compressBound                 := GetProcAddress(LZ4, sLZ4_compressBound);
+    @_LZ4_compress_fast                 := GetProcAddress(LZ4, sLZ4_compress_fast);
+    @_LZ4_sizeofState                   := GetProcAddress(LZ4, sLZ4_sizeofState);
+    @_LZ4_compress_fast_extState        := GetProcAddress(LZ4, sLZ4_compress_fast_extState);
+    @_LZ4_compress_destSize             := GetProcAddress(LZ4, sLZ4_compress_destSize);
+    @_LZ4_decompress_fast               := GetProcAddress(LZ4, sLZ4_decompress_fast);
+    @_LZ4_decompress_safe_partial       := GetProcAddress(LZ4, sLZ4_decompress_safe_partial);
+    @_LZ4_createStream                  := GetProcAddress(LZ4, sLZ4_createStream);
+    @_LZ4_freeStream                    := GetProcAddress(LZ4, sLZ4_freeStream);
+    @_LZ4_resetStream                   := GetProcAddress(LZ4, sLZ4_resetStream);
+    @_LZ4_loadDict                      := GetProcAddress(LZ4, sLZ4_loadDict);
+    @_LZ4_compress_fast_continue        := GetProcAddress(LZ4, sLZ4_compress_fast_continue);
+    @_LZ4_saveDict                      := GetProcAddress(LZ4, sLZ4_saveDict);
+    @_LZ4_createStreamDecode            := GetProcAddress(LZ4, sLZ4_createStreamDecode);
+    @_LZ4_freeStreamDecode              := GetProcAddress(LZ4, sLZ4_freeStreamDecode);
+    @_LZ4_setStreamDecode               := GetProcAddress(LZ4, sLZ4_setStreamDecode);
+    @_LZ4_decoderRingBufferSize         := GetProcAddress(LZ4, sLZ4_decoderRingBufferSize);
+    @_LZ4_decompress_safe_continue      := GetProcAddress(LZ4, sLZ4_decompress_safe_continue);
+    @_LZ4_decompress_fast_continue      := GetProcAddress(LZ4, sLZ4_decompress_fast_continue);
+    @_LZ4_decompress_safe_usingDict     := GetProcAddress(LZ4, sLZ4_decompress_safe_usingDict);
+    @_LZ4_decompress_fast_usingDict     := GetProcAddress(LZ4, sLZ4_decompress_fast_usingDict);
 
-    @_LZ4_compress_HC := GetProcAddress(LZ4, sLZ4_compress_HC);
-    @_LZ4_sizeofStateHC := GetProcAddress(LZ4, sLZ4_sizeofStateHC);
-    @_LZ4_compress_HC_extStateHC := GetProcAddress(LZ4, sLZ4_compress_HC_extStateHC);
-    @_LZ4_createStreamHC := GetProcAddress(LZ4, sLZ4_createStreamHC);
-    @_LZ4_freeStreamHC := GetProcAddress(LZ4, sLZ4_freeStreamHC);
-    @_LZ4_resetStreamHC := GetProcAddress(LZ4, sLZ4_resetStreamHC);
-    @_LZ4_loadDictHC := GetProcAddress(LZ4, sLZ4_loadDictHC);
-    @_LZ4_compress_HC_continue := GetProcAddress(LZ4, sLZ4_compress_HC_continue);
-    @_LZ4_saveDictHC := GetProcAddress(LZ4, sLZ4_saveDictHC);
+    @_LZ4_compress_HC                   := GetProcAddress(LZ4, sLZ4_compress_HC);
+    @_LZ4_sizeofStateHC                 := GetProcAddress(LZ4, sLZ4_sizeofStateHC);
+    @_LZ4_compress_HC_extStateHC        := GetProcAddress(LZ4, sLZ4_compress_HC_extStateHC);
+    @_LZ4_createStreamHC                := GetProcAddress(LZ4, sLZ4_createStreamHC);
+    @_LZ4_freeStreamHC                  := GetProcAddress(LZ4, sLZ4_freeStreamHC);
+    @_LZ4_resetStreamHC                 := GetProcAddress(LZ4, sLZ4_resetStreamHC);
+    @_LZ4_loadDictHC                    := GetProcAddress(LZ4, sLZ4_loadDictHC);
+    @_LZ4_compress_HC_continue          := GetProcAddress(LZ4, sLZ4_compress_HC_continue);
+    @_LZ4_saveDictHC                    := GetProcAddress(LZ4, sLZ4_saveDictHC);
 
-    @_LZ4F_isError := GetProcAddress(LZ4, sLZ4F_isError);
-    @_LZ4F_getErrorName := GetProcAddress(LZ4, sLZ4F_getErrorName);
-    @_LZ4F_compressionLevel_max := GetProcAddress(LZ4, sLZ4F_compressionLevel_max);
-    @_LZ4F_compressFrameBound := GetProcAddress(LZ4, sLZ4F_compressFrameBound);
-    @_LZ4F_compressFrame := GetProcAddress(LZ4, sLZ4F_compressFrame);
-    @_LZ4F_getVersion := GetProcAddress(LZ4, sLZ4F_getVersion);
-    @_LZ4F_createCompressionContext := GetProcAddress(LZ4, sLZ4F_createCompressionContext);
-    @_LZ4F_freeCompressionContext := GetProcAddress(LZ4, sLZ4F_freeCompressionContext);
-    @_LZ4F_compressBegin := GetProcAddress(LZ4, sLZ4F_compressBegin);
-    @_LZ4F_compressBound := GetProcAddress(LZ4, sLZ4F_compressBound);
-    @_LZ4F_compressUpdate := GetProcAddress(LZ4, sLZ4F_compressUpdate);
-    @_LZ4F_flush := GetProcAddress(LZ4, sLZ4F_flush);
-    @_LZ4F_compressEnd := GetProcAddress(LZ4, sLZ4F_compressEnd);
-    @_LZ4F_createDecompressionContext := GetProcAddress(LZ4, sLZ4F_createDecompressionContext);
-    @_LZ4F_freeDecompressionContext := GetProcAddress(LZ4, sLZ4F_freeDecompressionContext);
-    @_LZ4F_getFrameInfo := GetProcAddress(LZ4, sLZ4F_getFrameInfo);
-    @_LZ4F_decompress := GetProcAddress(LZ4, sLZ4F_decompress);
-    @_LZ4F_resetDecompressionContext := GetProcAddress(LZ4, sLZ4F_resetDecompressionContext);
+    @_LZ4F_isError                      := GetProcAddress(LZ4, sLZ4F_isError);
+    @_LZ4F_getErrorName                 := GetProcAddress(LZ4, sLZ4F_getErrorName);
+    @_LZ4F_compressionLevel_max         := GetProcAddress(LZ4, sLZ4F_compressionLevel_max);
+    @_LZ4F_compressFrameBound           := GetProcAddress(LZ4, sLZ4F_compressFrameBound);
+    @_LZ4F_compressFrame                := GetProcAddress(LZ4, sLZ4F_compressFrame);
+    @_LZ4F_getVersion                   := GetProcAddress(LZ4, sLZ4F_getVersion);
+    @_LZ4F_createCompressionContext     := GetProcAddress(LZ4, sLZ4F_createCompressionContext);
+    @_LZ4F_freeCompressionContext       := GetProcAddress(LZ4, sLZ4F_freeCompressionContext);
+    @_LZ4F_compressBegin                := GetProcAddress(LZ4, sLZ4F_compressBegin);
+    @_LZ4F_compressBound                := GetProcAddress(LZ4, sLZ4F_compressBound);
+    @_LZ4F_compressUpdate               := GetProcAddress(LZ4, sLZ4F_compressUpdate);
+    @_LZ4F_flush                        := GetProcAddress(LZ4, sLZ4F_flush);
+    @_LZ4F_compressEnd                  := GetProcAddress(LZ4, sLZ4F_compressEnd);
+    @_LZ4F_createDecompressionContext   := GetProcAddress(LZ4, sLZ4F_createDecompressionContext);
+    @_LZ4F_freeDecompressionContext     := GetProcAddress(LZ4, sLZ4F_freeDecompressionContext);
+    @_LZ4F_getFrameInfo                 := GetProcAddress(LZ4, sLZ4F_getFrameInfo);
+    @_LZ4F_decompress                   := GetProcAddress(LZ4, sLZ4F_decompress);
+    @_LZ4F_resetDecompressionContext    := GetProcAddress(LZ4, sLZ4F_resetDecompressionContext);
   finally
     LeaveCriticalSection(LZ4Lock);
   end;
@@ -1405,7 +1408,7 @@ function LZ4_decompress_fast_usingDict(src, dst: Pointer; originalSize: int; dic
 begin
   InitLZ4;
   if Assigned(@_LZ4_decompress_fast_usingDict) then
-    Result := _LZ4_decompress_fast_usingDict
+    Result := _LZ4_decompress_fast_usingDict(src, dst, originalSize, dictStart, dictSize)
   else
     begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
 end;

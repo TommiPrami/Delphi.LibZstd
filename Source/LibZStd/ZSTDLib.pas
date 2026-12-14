@@ -1029,7 +1029,7 @@ const
 
 function GetExceptionMessage(const AFunctionName: string; ACode: ssize_t): string;
 begin
-  Result := AFunctionName + ' failed with error ' + IntToStr(ACode) + ': ' + string(ZSTD_getErrorName(ACode));
+  Result := AFunctionName + ' failed with error ' + IntToStr(ACode) + ': ' + string(ZSTD_getErrorName(size_t(ACode)));
 end;
 
 constructor EZSTDException.Create(const AFunctionName: string; ACode: ssize_t);
@@ -1038,14 +1038,16 @@ begin
   inherited Create(GetExceptionMessage(AFunctionName, ACode));
 end;
 
+// Errors are negative numbers returned as size_t. Without the explicit casts the Debug configuration
+// (range and overflow checking) raises ERangeError or EIntOverflow here instead of the real error.
 procedure ZSTDError(const AFunctionName: string; ACode: size_t);
 begin
-  case -ACode of
+  case -ssize_t(ACode) of
     ZSTD_error_frameParameter_windowTooLarge,
     ZSTD_error_memory_allocation:
-      raise EOutOfMemory.Create(GetExceptionMessage(AFunctionName, ACode));
+      raise EOutOfMemory.Create(GetExceptionMessage(AFunctionName, ssize_t(ACode)));
   else
-    raise EZSTDException.Create(AFunctionName, ACode);
+    raise EZSTDException.Create(AFunctionName, ssize_t(ACode));
   end;
 end;
 
