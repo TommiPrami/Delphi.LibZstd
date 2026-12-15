@@ -4,6 +4,8 @@ Delphi bindings for [Zstandard (zstd)](https://github.com/meta/zstd), the fast c
 
 - `ZSTDLib.pas`: the C API of the DLL
 - `ZSTD.pas`: stream classes and simple functions on top of it
+- `ArchiveBase.pas`: common base classes for [archives with several files](#archives-with-several-files)
+- `LZ4Lib.pas` and `LZ4.pas`: the same for [LZ4](https://github.com/lz4/lz4), using `liblz4.dll`
 
 Currently tested with zstd 1.6.0 and Delphi 13, on Win32 and Win64.
 
@@ -44,6 +46,58 @@ end;
 
 `ZSTDCompressStream` and `ZSTDDecompressStream` don't raise exceptions. They return `True` when everything was processed, and `False` when the work failed or was cancelled. `ZSTDLastError` then has the reason, or is empty if it was cancelled.
 
+## Archives with several files
+
+The archive classes pack files and folders into normal `.tar.zst` and `.tar.lz4` files. Other programs can open them too: for example 7-Zip and the `tar` of Windows 11 open `.tar.zst`, and the `lz4` program with any `tar` opens `.tar.lz4`.
+
+| | ZSTD (`ZSTD.pas`) | LZ4 (`LZ4.pas`) | Base class (`ArchiveBase.pas`) |
+|---|---|---|---|
+| Make archives | `TZSTDArchiveCompressor` | `TLZ4ArchiveCompressor` | `TCustomArchiveCompressor` |
+| List and extract | `TZSTDArchiveDecompressor` | `TLZ4ArchiveDecompressor` | `TCustomArchiveDecompressor` |
+
+```pascal
+uses
+  System.SysUtils, ArchiveBase, ZSTDLib, ZSTD;
+
+procedure Backup;
+begin
+  ZSTDDllName := 'libzstd.dll';
+
+  var LCompressor := TZSTDArchiveCompressor.Create(6); // default compression level
+  try
+    LCompressor.ThreadCount := 4; // only in the ZSTD class
+    LCompressor.RegisterLevel(['txt', 'csv', 'sql'], 19);
+    LCompressor.RegisterLevel(['jpg', 'zip', 'mp4'], 1); // already compressed
+
+    if not (LCompressor.CreateArchive('backup.tar.zst') and LCompressor.AddFolder('C:\Data') and
+      LCompressor.AddFile('C:\Temp\notes.txt', 'extra/notes.txt') and LCompressor.CloseArchive)
+    then
+      raise Exception.Create(LCompressor.LastError);
+  finally
+    LCompressor.Free;
+  end;
+end;
+
+procedure Restore;
+begin
+  ZSTDDllName := 'libzstd.dll';
+
+  var LDecompressor := TZSTDArchiveDecompressor.Create;
+  try
+    if not LDecompressor.ExtractArchive('backup.tar.zst', 'C:\Restore') then
+      raise Exception.Create(LDecompressor.LastError);
+  finally
+    LDecompressor.Free;
+  end;
+end;
+```
+
+- The compressor's constructor and `RegisterLevel` raise an exception if the format doesn't have that compression level. The other functions return `True` or `False`, and `LastError` has the reason.
+- The compressors also have `AddStream`, and the decompressors `ListArchive` and `ExtractFile`. Archives can be read from and written to a `TStream` instead of a file. Set `IsCancelled` to cancel from your own code.
+- File names, sizes and modification times are stored, but not attributes or access rights. Links are left out and listed in `Skipped`.
+- The formats have no index, so listing the files reads through the whole archive, and extracting one file reads up to that file.
+- The LZ4 classes need `liblz4.dll`, which this repository doesn't have.
+
 ## Folders
 
 | Folder | Contents |
@@ -51,11 +105,27 @@ end;
 | `Source\LibZStd` | The library units |
 | `Source\Demos\Simple` | Demo: compress a file, benchmark all levels and thread counts, cancel |
 | `Source\Demos\Benchmark` | Command-line benchmark, makes tables like the one [below](#benchmark) |
+| `Source\UnitTests` | [Unit tests](#unit-tests) |
+| `Source\3RdParty` | Other libraries as git submodules, and a script that updates them |
 | `libzstd-dll\libstd` | Official zstd sources (git submodule) |
 | `libzstd-dll\BuildScripts` | Scripts and instructions for building the DLL |
 | `Build` | All build output, ignored by git |
 
 To run a demo, open its project (`Source\Demos\Simple\LibZstdTest.dproj` or `Source\Demos\Benchmark\LibZstdBenchmark.dproj`) and build it. The exe goes to `Build\Demos\<Demo>\<Platform>\<Config>`, and needs `libzstd.dll` in the same folder.
+
+## Unit tests
+
+The tests use [DUnitX](https://github.com/VSoftTechnologies/DUnitX), which is a git submodule in `Source\3RdParty\DUnitX`. If the folder is empty:
+
+```
+git submodule update --init
+```
+
+Open `Source\UnitTests\LibZstdTests.dproj` and run it. The exit code is 0 only if every test passed. For build servers, `-xmlfile:results.xml` also writes the results in the NUnit format.
+
+The tests use the `libzstd.dll` made by the [build scripts](libzstd-dll/BuildScripts/README.md), or one that is beside the exe in `Build\UnitTests\<Platform>\<Config>`. To test LZ4 too, put `liblz4.dll` beside the exe. Without it the LZ4 tests are left out, and the program says so.
+
+`Source\3RdParty\Update-3RdParty.bat` updates all submodules in that folder to their newest versions. It doesn't commit anything.
 
 ## Benchmark
 
@@ -112,8 +182,8 @@ The goal is to support Delphi 11 and later, and to keep up with new versions. Ol
 
 **Library**
 - [ ] Support more of zstd's features
-- [ ] Archives with multiple files
-  - [ ] Different compression settings per file or file type, if the API and the format allow it
+- [x] Archives with multiple files
+  - [x] Different compression level per file type
 - [ ] Test with Delphi 11 and 12
 
 **Lazarus / Free Pascal** (lower priority)
@@ -127,3 +197,5 @@ The goal is to support Delphi 11 and later, and to keep up with new versions. Ol
 Based on [ZSTD.pas](https://github.com/DenisAnisimov/ZSTD.pas) by Denis Anisimov. The original repository has no license. This repository uses the permissive [MIT license](LICENSE), because many people can't use code that has no explicit license. If the original author objects, the license will be changed to another permissive one, or this repository will be removed and the work started again from scratch.
 
 zstd itself is developed by Meta and has its own license, see `libzstd-dll\libstd\LICENSE`. `Source\LibZStd\LZ4Lib.pas` contains parts of LZ4 by Yann Collet, under the BSD 2-Clause license included in that file.
+
+DUnitX is only used by the unit tests. It is developed by Vincent Parrett and contributors, under the Apache License 2.0.

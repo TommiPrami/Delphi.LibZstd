@@ -3,7 +3,7 @@ unit ZSTD;
 interface
 
 uses
-  Windows, Classes, SysUtils, ZSTDLib;
+  Windows, Classes, SysUtils, ZSTDLib, ArchiveBase;
 
 type
   TZSTDCompressOptions = record
@@ -193,7 +193,7 @@ function ZSTDDecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
 function ZSTDLastError: string;
 
 type
-  TZSTDCompressStream = class(TStream)
+  TZSTDCompressStream = class(TCustomCompressStream)
   public
     class function MaxLevel: Integer;
     constructor Create(ADest: TStream; ALevel: Integer; AThreadCount: Integer = 0); overload; // ALevel in range 1-MaxLevel
@@ -202,15 +202,13 @@ type
     function Seek(const AOffset: Int64; AOrigin: TSeekOrigin): Int64; override;
     function Read(var ABuffer; ACount: Longint): Longint; override;
     function Write(const ABuffer; ACount: Longint): Longint; override;
-    procedure Finish; // Writes the end of the compressed data. Destroy does it too if this wasn't called, but an error
-                      // raised in Destroy leaks the object, so call this first. Nothing can be written after it.
+    procedure Finish; override;
   private
     FDest: TStream;
     FOptions: TZSTDCompressOptions;
     FStreamOutBufferSize: size_t;
     FStreamOutBuffer: Pointer;
     FStream: ZSTD_CStream;
-    FFinished: Boolean; // finished, failed or abandoned: Destroy must not write to FDest
   end;
 
   TZSTDDecompressStream = class(TStream)
@@ -235,6 +233,23 @@ type
     FStream: ZSTD_DStream;
     FSeekBuffer: Pointer;
     FInsideFrame: Boolean; // the source must not end now
+  end;
+
+  // .tar.zst archives with several files. Everything common is in the base classes (unit ArchiveBase).
+  TZSTDArchiveCompressor = class(TCustomArchiveCompressor)
+  private
+    FThreadCount: Integer;
+  protected
+    procedure CheckLevel(ALevel: Integer); override;
+    function CreateCompressStream(ADest: TStream; ALevel: Integer): TCustomCompressStream; override;
+  public
+    // Worker threads for compression. 0 = single-threaded, also when the DLL has no multi-threading
+    property ThreadCount: Integer read FThreadCount write FThreadCount;
+  end;
+
+  TZSTDArchiveDecompressor = class(TCustomArchiveDecompressor)
+  protected
+    function CreateDecompressStream(ASource: TStream): TStream; override;
   end;
 
 implementation
@@ -299,7 +314,7 @@ begin
       CompressStream.Finish;
       Result := True;
     finally
-      CompressStream.FFinished := True; // cancelled or failed: write nothing more to ADest
+      CompressStream.Abandon; // cancelled or failed: write nothing more to ADest
       CompressStream.Free;
     end;
   finally
@@ -972,5 +987,41 @@ begin
   RaiseLastOSError(ERROR_INVALID_FUNCTION);
 end;
 
-end.
+//**************************************************************************************************
+// TZSTDArchiveCompressor
+//**************************************************************************************************
 
+procedure TZSTDArchiveCompressor.CheckLevel(ALevel: Integer);
+var
+  Options: TZSTDCompressOptions;
+begin
+  Options.Init;
+  Options.CompressionLevel := ALevel;
+  Options.Check;
+end;
+
+function TZSTDArchiveCompressor.CreateCompressStream(ADest: TStream; ALevel: Integer): TCustomCompressStream;
+var
+  Options: TZSTDCompressOptions;
+begin
+  Options.Init;
+  Options.CompressionLevel := ALevel;
+  Options.ChecksumFlag := True;
+  Options.Workers := FThreadCount;
+  if Options.Workers < 0 then
+    Options.Workers := 0;
+  if Options.Workers > Options.WorkersMax then
+    Options.Workers := Options.WorkersMax;
+  Result := TZSTDCompressStream.Create(ADest, Options);
+end;
+
+//**************************************************************************************************
+// TZSTDArchiveDecompressor
+//**************************************************************************************************
+
+function TZSTDArchiveDecompressor.CreateDecompressStream(ASource: TStream): TStream;
+begin
+  Result := TZSTDDecompressStream.Create(ASource);
+end;
+
+end.

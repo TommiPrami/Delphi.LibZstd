@@ -1,3 +1,7 @@
 [submodule "libzstd-dll/libstd"]
 	path = libzstd-dll/libstd
 	url = https://github.com/meta/zstd.git
+[submodule "Source/3RdParty/DUnitX"]
+	path = Source/3RdParty/DUnitX
+	url = https://github.com/VSoftTechnologies/DUnitX.git
+	branch = master
