@@ -115,6 +115,7 @@
         </DelphiCompile>
         <DCCReference Include="LZSTests.Archive.pas" />
         <DCCReference Include="LZSTests.Common.pas" />
+        <DCCReference Include="LZSTests.Memory.pas" />
         <DCCReference Include="LZSTests.Streams.pas" />
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

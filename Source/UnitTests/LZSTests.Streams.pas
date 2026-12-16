@@ -84,6 +84,10 @@ type
     function CreateDecompressStream(ASource: TStream): TStream; override;
   public
     [Test]
+    procedure WorkerThreads;
+    [Test]
+    procedure CancelWorkerThreads;
+    [Test]
     procedure ChecksumFindsDamage;
   end;
 
@@ -99,18 +103,6 @@ begin
   TDUnitX.RegisterTestFixture(TZSTDStreamTests);
   if IsLZ4Available then
     TDUnitX.RegisterTestFixture(TLZ4StreamTests);
-end;
-
-// Returns True only for the call number ACall
-function CancelAtCall(ACall: Integer): TFunc<Boolean>;
-begin
-  var LCount := 0;
-  Result :=
-    function: Boolean
-    begin
-      Inc(LCount);
-      Result := LCount = ACall;
-    end;
 end;
 
 //**************************************************************************************************
@@ -431,6 +423,78 @@ end;
 function TLZ4StreamTests.CreateDecompressStream(ASource: TStream): TStream;
 begin
   Result := TLZ4DecompressStream.Create(ASource);
+end;
+
+procedure TLZ4StreamTests.WorkerThreads;
+const
+  DATA_SIZE = 20000000; // enough for several jobs per thread, so a lot of data is still waiting at the end
+var
+  LOptions: TLZ4CompressOptions;
+begin
+  LOptions.Init;
+  if LOptions.WorkersMax = 0 then // liblz4 is older than 1.11
+  begin
+    LOptions.Workers := 4;
+    var LSmall := TBytesStream.Create(TextData(1000));
+    var LUnused := TBytesStream.Create;
+    try
+      Assert.IsFalse(LZ4CompressStream(LSmall, LUnused, LOptions));
+      Assert.Contains(LZ4LastError, 'multi-threading');
+    finally
+      LUnused.Free;
+      LSmall.Free;
+    end;
+    Exit;
+  end;
+
+  for var LData in TArray<TBytes>.Create(TextData(DATA_SIZE), NoiseData(DATA_SIZE)) do
+    for var LBlockSize in TArray<Integer>.Create(65536, 4 * 1024 * 1024) do
+      for var LIsIndependent in [False, True] do
+      begin
+        var LFirst: TBytes := nil;
+        for var LThreads in TArray<Integer>.Create(1, 4, 16) do
+        begin
+          LOptions.Workers := LThreads;
+          LOptions.BlockSize := LBlockSize;
+          LOptions.IndependentBlocks := LIsIndependent;
+
+          var LSource := TBytesStream.Create(LData);
+          var LDest := TBytesStream.Create;
+          try
+            Assert.IsTrue(LZ4CompressStream(LSource, LDest, LOptions), LZ4LastError);
+            var LCompressed := Copy(LDest.Bytes, 0, LDest.Size);
+            CheckDecompress(LData, LCompressed, Format('%d threads, block size %d', [LThreads, LBlockSize]));
+
+            if LFirst = nil then
+              LFirst := LCompressed;
+            Assert.AreEqual(Length(LFirst), Length(LCompressed), 'the thread count must not change the result');
+          finally
+            LDest.Free;
+            LSource.Free;
+          end;
+        end;
+      end;
+end;
+
+procedure TLZ4StreamTests.CancelWorkerThreads;
+var
+  LOptions: TLZ4CompressOptions;
+begin
+  LOptions.Init;
+  LOptions.Workers := 4;
+  if LOptions.Workers > LOptions.WorkersMax then
+    LOptions.Workers := LOptions.WorkersMax;
+
+  var LSource := TBytesStream.Create(TextData(20000000));
+  var LDest := TBytesStream.Create;
+  try
+    Assert.IsFalse(LZ4CompressStream(LSource, LDest, LOptions, 0, CancelAtCall(200)));
+    Assert.AreEqual('', LZ4LastError);
+    Assert.IsTrue(LSource.Position < LSource.Size, 'must stop before the end');
+  finally
+    LDest.Free;
+    LSource.Free;
+  end;
 end;
 
 procedure TLZ4StreamTests.ChecksumFindsDamage;

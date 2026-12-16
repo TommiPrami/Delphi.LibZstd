@@ -16,6 +16,9 @@ function IsLZ4Available: Boolean;
 function TextData(ASize: Integer): TBytes;
 function NoiseData(ASize: Integer): TBytes;
 
+// For the AIsCancelled parameters: returns True only for the call number ACall
+function CancelAtCall(ACall: Integer): TFunc<Boolean>;
+
 implementation
 
 uses
@@ -92,6 +95,17 @@ begin
   SetLength(Result, ASize);
   for var LIndex := 0 to ASize - 1 do
     Result[LIndex] := Random(256);
+end;
+
+function CancelAtCall(ACall: Integer): TFunc<Boolean>;
+begin
+  var LCount := 0;
+  Result :=
+    function: Boolean
+    begin
+      Inc(LCount);
+      Result := LCount = ACall;
+    end;
 end;
 
 end.

@@ -727,7 +727,8 @@ typedef LZ4F_contentChecksum_t contentChecksum_t;
     compressionLevel: int;       (* 0: default (fast mode); values > LZ4HC_CLEVEL_MAX count as LZ4HC_CLEVEL_MAX; values < 0 trigger "fast acceleration" *)
     autoFlush: unsigned;         (* 1: always flush; reduces usage of internal buffers *)
     favorDecSpeed: unsigned;     (* 1: parser favors decompression speed vs compression ratio. Only works for high compression modes (>= LZ4HC_CLEVEL_OPT_MIN) *)  (* v1.8.2+ *)
-    reserved: packed array[0..2] of unsigned; (* must be zero for forward compatibility *)
+    nbWorkers: unsigned;         (* 0: single-threaded (default); >= 1: nb of worker threads (experimental) *)  (* v1.11.0+ : must be zero for older versions *)
+    reserved: packed array[0..1] of unsigned; (* must be zero for forward compatibility *)
   end;
   PLZ4F_preferences_t = ^LZ4F_preferences_t;
 
@@ -831,6 +832,7 @@ function LZ4F_compressUpdate(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: s
  *  When data must be generated and sent immediately, without waiting for a block to be completely filled,
  *  it's possible to call LZ4_flush(). It will immediately compress any data buffered within cctx.
  * `dstCapacity` must be large enough to ensure the operation will be successful.
+ *  With nbWorkers >= 1 (v1.11.0+) : while it returns dstCapacity, output may remain : invoke LZ4F_flush() again.
  * `cOptPtr` is optional : it's possible to provide NULL, all options will be set to default.
  * @return : nb of bytes written into dstBuffer (can be zero, when there is no data stored within cctx)
  *           or an error code if it fails (which can be tested using LZ4F_isError())
@@ -841,6 +843,7 @@ function LZ4F_flush(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cO
  *  To properly finish an LZ4 frame, invoke LZ4F_compressEnd().
  *  It will flush whatever data remained within `cctx` (like LZ4_flush())
  *  and properly finalize the frame, with an endMark and a checksum.
+ *  With nbWorkers >= 1 (v1.11.0+) : while it returns dstCapacity, output may remain : invoke LZ4F_compressEnd() again.
  * `cOptPtr` is optional : NULL can be provided, in which case all options will be set to default.
  * @return : nb of bytes written into dstBuffer, necessarily >= 4 (endMark),
  *           or an error code if it fails (which can be tested using LZ4F_isError())

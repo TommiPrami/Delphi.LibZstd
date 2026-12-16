@@ -12,6 +12,7 @@ uses
   DUnitX.TestFramework,
   LZSTests.Archive in 'LZSTests.Archive.pas',
   LZSTests.Common in 'LZSTests.Common.pas',
+  LZSTests.Memory in 'LZSTests.Memory.pas',
   LZSTests.Streams in 'LZSTests.Streams.pas';
 
 {$R *.res}
@@ -22,6 +23,7 @@ begin
 
   LoadLibraries;
   RegisterStreamTests;
+  RegisterMemoryTests;
   RegisterArchiveTests;
 
   var LRunner := TDUnitX.CreateRunner;

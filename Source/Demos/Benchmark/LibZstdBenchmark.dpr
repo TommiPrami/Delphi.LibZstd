@@ -2,6 +2,7 @@
 
 // Command-line benchmark: compresses one file with several levels and thread counts, and writes
 // the results beside the exe as a Markdown table, as CSV and as a text file with the test details.
+// It can also measure LZ4 and 7-Zip with the same file, for comparison.
 // Run it without parameters to see the options.
 
 {$APPTYPE CONSOLE}

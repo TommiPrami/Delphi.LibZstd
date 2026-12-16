@@ -3,9 +3,10 @@
 Delphi bindings for [Zstandard (zstd)](https://github.com/meta/zstd), the fast compression library, using `libzstd.dll`.
 
 - `ZSTDLib.pas`: the C API of the DLL
-- `ZSTD.pas`: stream classes and simple functions on top of it
+- `ZSTD.pas`: stream classes and simple functions for streams and [data in memory](#data-in-memory)
 - `ArchiveBase.pas`: common base classes for [archives with several files](#archives-with-several-files)
 - `LZ4Lib.pas` and `LZ4.pas`: the same for [LZ4](https://github.com/lz4/lz4), using `liblz4.dll`
+- `MemoryBase.pas`: small helper unit that `ZSTD.pas` and `LZ4.pas` need
 
 Currently tested with zstd 1.6.0 and Delphi 13, on Win32 and Win64.
 
@@ -45,6 +46,42 @@ end;
 ```
 
 `ZSTDCompressStream` and `ZSTDDecompressStream` don't raise exceptions. They return `True` when everything was processed, and `False` when the work failed or was cancelled. `ZSTDLastError` then has the reason, or is empty if it was cancelled.
+
+## Data in memory
+
+`ZSTDCompressMemory` and `ZSTDDecompressMemory` take a pointer and the number of bytes. The result goes to a `TStream`, a `TBytes` array or your own buffer:
+
+```pascal
+uses
+  System.Classes, System.SysUtils, ZSTDLib, ZSTD;
+
+procedure MemoryExample(AData: Pointer; ASize: NativeInt; ADestStream: TStream);
+var
+  LCompressed, LBuffer: TBytes;
+  LBufferUsed: NativeInt;
+begin
+  ZSTDDllName := 'libzstd.dll';
+
+  // To a stream, level 3
+  if not ZSTDCompressMemory(AData, ASize, ADestStream, 3) then
+    raise Exception.Create(ZSTDLastError);
+
+  // To a byte array, which gets the right length
+  if not ZSTDCompressMemory(AData, ASize, LCompressed, 3) then
+    raise Exception.Create(ZSTDLastError);
+
+  // To your own buffer. You must know how big the result can be.
+  SetLength(LBuffer, ASize);
+  if not ZSTDDecompressMemory(Pointer(LCompressed), Length(LCompressed), Pointer(LBuffer), Length(LBuffer), LBufferUsed) then
+    raise Exception.Create(ZSTDLastError);
+end;
+```
+
+- They return `True` or `False` like the stream functions, and the reason is in `ZSTDLastError`.
+- The compressed data is in the same format as with streams, so you can mix them.
+- `ZSTDMaxCompressedSize` tells how big your own buffer must be for compressing. If the result doesn't fit in the buffer, the function returns `False` and writes nothing outside it.
+- Your own buffer is the fastest way to decompress big data. It also limits the size, which is important if the data comes from an untrusted source: a few bytes can decompress to gigabytes.
+- For LZ4 there are `LZ4CompressMemory`, `LZ4DecompressMemory` and `LZ4MaxCompressedSize`. To compress with several threads, set `Workers` in `TLZ4CompressOptions`. It also works with `LZ4CompressStream`. It needs `liblz4.dll` 1.11 or newer, where it is still marked experimental.
 
 ## Archives with several files
 
@@ -129,25 +166,42 @@ The tests use the `libzstd.dll` made by the [build scripts](libzstd-dll/BuildScr
 
 ## Benchmark
 
-The test file is a 2.98 GB Firebird database.
+The test file is a 2.98 GB Firebird database. zstd is compared with LZ4, and with 7-Zip using its default method LZMA2. Only the compression level and the thread count were set, all other settings are defaults.
 
-| Level | Ratio (file size), single-threaded | Ratio (file size), 8 or 28 threads | MB/s (time), single-threaded | MB/s (time), 8 threads | MB/s (time), 28 threads | Memory MB, single-threaded | Memory MB, 8 threads | Memory MB, 28 threads |
-|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| 1 | 3.02 (0.99 GB) | 2.99 (1.00 GB) | 808 (3.77s) | 2218 (1.37s) | 2117 (1.44s) | 81 | 122 | 168 |
-| 3 | 3.51 (0.85 GB) | 3.60 (0.83 GB) | 451 (6.76s) | 2135 (1.43s) | 2219 (1.37s) | 85 | 216 | 408 |
-| 6 | 3.68 (0.81 GB) | 3.77 (0.79 GB) | 204 (14.96s) | 1034 (2.95s) | 1438 (2.12s) | 85 | 233 | 507 |
-| 9 | 3.87 (0.77 GB) | 3.99 (0.75 GB) | 140 (21.75s) | 563 (5.42s) | 605 (5.04s) | 94 | 402 | 1029 |
-| 12 | 3.89 (0.76 GB) | 4.01 (0.74 GB) | 73.4 (41.52s) | 295 (10.32s) | 334 (9.11s) | 124 | 641 | 1867 |
-| 15 | 3.94 (0.76 GB) | 4.04 (0.74 GB) | 23.9 (127.42s) | 118 (25.90s) | 202 (15.05s) | 148 | 834 | 2541 |
-| 19 | 5.10 (0.58 GB) | 5.11 (0.58 GB) | 4.3 (707.91s) | 21.3 (143.12s) | 44.3 (68.81s) | 169 | 1177 | 3582 |
-| 22 | 5.47 (0.54 GB) | 5.48 (0.54 GB) | 1.7 (1748.56s) | 5.3 (570.28s) | 5.3 (578.19s) | 913 | 7706 | 7707 |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Images/Benchmark-dark.svg">
+  <img alt="Time, memory and compression ratio of zstd, LZ4 and 7z LZMA2 at each compression level, single-threaded and with 8 and 28 threads. The numbers are in the table below." src="Images/Benchmark-light.svg">
+</picture>
+
+The level numbers of zstd (1-22), LZ4 (1-12) and 7-Zip (1-9) are different scales, so compare the results, not the same level. All numbers are in the table:
+
+| Algorithm | Level | Ratio (file size), single-threaded | Ratio (file size), 8 or 28 threads | MB/s (time), single-threaded | MB/s (time), 8 threads | MB/s (time), 28 threads | Memory MB, single-threaded | Memory MB, 8 threads | Memory MB, 28 threads |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| zstd | 1 | 3.02 (0.99 GB) | 2.99 (1.00 GB) | 808 (3.77s) | 2218 (1.37s) | 2117 (1.44s) | 81 | 122 | 168 |
+| zstd | 3 | 3.51 (0.85 GB) | 3.60 (0.83 GB) | 451 (6.76s) | 2135 (1.43s) | 2219 (1.37s) | 85 | 216 | 408 |
+| zstd | 6 | 3.68 (0.81 GB) | 3.77 (0.79 GB) | 204 (14.96s) | 1034 (2.95s) | 1438 (2.12s) | 85 | 233 | 507 |
+| zstd | 9 | 3.87 (0.77 GB) | 3.99 (0.75 GB) | 140 (21.75s) | 563 (5.42s) | 605 (5.04s) | 94 | 402 | 1029 |
+| zstd | 12 | 3.89 (0.76 GB) | 4.01 (0.74 GB) | 73.4 (41.52s) | 295 (10.32s) | 334 (9.11s) | 124 | 641 | 1867 |
+| zstd | 15 | 3.94 (0.76 GB) | 4.04 (0.74 GB) | 23.9 (127.42s) | 118 (25.90s) | 202 (15.05s) | 148 | 834 | 2541 |
+| zstd | 19 | 5.10 (0.58 GB) | 5.11 (0.58 GB) | 4.3 (707.91s) | 21.3 (143.12s) | 44.3 (68.81s) | 169 | 1177 | 3582 |
+| zstd | 22 | 5.47 (0.54 GB) | 5.48 (0.54 GB) | 1.7 (1748.56s) | 5.3 (570.28s) | 5.3 (578.19s) | 913 | 7706 | 7707 |
+| LZ4 | 1 | 2.11 (1.41 GB) | 2.11 (1.41 GB) | 828 (3.68s) | 1469 (2.07s) | 1473 (2.07s) | 80 | 162 | 272 |
+| LZ4 | 3 | 2.51 (1.19 GB) | 2.51 (1.19 GB) | 145 (21.07s) | 960 (3.17s) | 1050 (2.90s) | 81 | 175 | 359 |
+| LZ4 | 6 | 2.53 (1.18 GB) | 2.53 (1.18 GB) | 108 (28.12s) | 664 (4.59s) | 954 (3.20s) | 81 | 175 | 359 |
+| LZ4 | 9 | 2.53 (1.18 GB) | 2.53 (1.18 GB) | 84.6 (36.01s) | 483 (6.31s) | 805 (3.78s) | 81 | 175 | 358 |
+| LZ4 | 12 | 2.53 (1.18 GB) | 2.53 (1.18 GB) | 28.1 (108.30s) | 173 (17.58s) | 307 (9.92s) | 81 | 175 | 359 |
+| 7z LZMA2 | 1 | 4.39 (0.68 GB) | 4.37 (0.68 GB) | 54.2 (56.20s) | 256 (11.92s) | 320 (9.52s) | 13 | 48 | 138 |
+| 7z LZMA2 | 3 | 5.02 (0.59 GB) | 4.97 (0.60 GB) | 22.1 (138.02s) | 96.6 (31.53s) | 134 (22.73s) | 38 | 398 | 1297 |
+| 7z LZMA2 | 5 | 6.26 (0.48 GB) | 6.23 (0.48 GB) | 4.4 (699.32s) | 21.0 (144.97s) | 34.3 (88.82s) | 376 | 1952 | 6712 |
+| 7z LZMA2 | 7 | 6.47 (0.46 GB) | 6.43 (0.46 GB) | 2.5 (1240.16s) | 12.7 (239.10s) | 26.3 (115.99s) | 1352 | 5886 | 17420 |
+| 7z LZMA2 | 9 | 6.52 (0.46 GB) | 6.44 (0.46 GB) | 2.3 (1317.97s) | 13.8 (220.94s) | 28.4 (107.20s) | 2696 | 10498 | 31043 |
 
 - **Ratio:** original size / compressed size, so higher is better. The compressed file size is in parentheses.
-- **MB/s:** uncompressed data per second, including reading and writing the files. The total elapsed time in seconds is in parentheses. Median of three runs for levels 1-9, one run for the higher levels.
-- **Memory:** the most RAM the whole demo program used, including its 64 MB of file buffers.
-- **Level 22** is no faster with 28 threads than with 8: zstd splits the data into 512 MB pieces at this level, so this file keeps only 6 threads busy. It also reserves much more memory than it uses: 14 GB with 8 threads and 24 GB with 28.
+- **MB/s:** uncompressed data per second, including reading and writing the files. The total elapsed time in seconds is in parentheses. Median of three runs for levels 1-9, one run for the higher levels and for single-threaded 7-Zip.
+- **Memory:** the most RAM the whole program used. For zstd and LZ4 that is a demo program of this repository, including its 64 MB of file buffers. For 7-Zip it is `7z.exe`.
+- **zstd level 22** is no faster with 28 threads than with 8: zstd splits the data into 512 MB pieces at this level, so this file keeps only 6 threads busy. It also reserves much more memory than it uses: 14 GB with 8 threads and 24 GB with 28.
 
-Measured with the compression code of the simple demo, built for Win64 with Delphi 13, and a multithreaded zstd 1.6.0 DLL from the [build scripts](libzstd-dll/BuildScripts/README.md). The PC has an Intel Core i7-14700 (20 cores, 28 threads), 64 GB of RAM and an NVMe SSD. Speeds vary between runs, the single-threaded ones the most.
+zstd was measured with the compression code of the simple demo, built for Win64 with Delphi 13, and a multithreaded zstd 1.6.0 DLL from the [build scripts](libzstd-dll/BuildScripts/README.md). LZ4 is version 1.11.1, its DLL built from the official sources with multithreading. 7-Zip is version 26.06 (x64). Both were measured later on the same PC with the benchmark program below. Only compression was measured, not decompression speed. The PC has an Intel Core i7-14700 (20 cores, 28 threads), 64 GB of RAM and an NVMe SSD. Times vary between runs, even by 30-40 %, so small differences mean nothing.
 
 ### Run it yourself
 
@@ -156,9 +210,14 @@ Measured with the compression code of the simple demo, built for Win64 with Delp
 ```
 LibZstdBenchmark C:\Data\test.bin
 LibZstdBenchmark C:\Data\test.bin -levels 1,3,9 -threads 0,4,8 -runs 3
+LibZstdBenchmark C:\Data\test.bin -lz4 -7z "C:\Program Files\7-Zip\7z.exe"
 ```
 
-Without options it measures the levels of the table above, single-threaded, with 8 threads and with all CPU threads. With a file of several gigabytes that can take hours, mostly because of levels 19 and 22. Ctrl+C stops it and keeps the results so far.
+Without options it measures the zstd levels of the table above, single-threaded, with 8 threads and with all CPU threads. With a file of several gigabytes that can take hours, mostly because of levels 19 and 22. Ctrl+C stops it and keeps the results so far.
+
+To measure LZ4 too, add `-lz4`. It needs `liblz4.dll` beside the exe, and version 1.11 or newer for several threads. The levels are 1, 3, 6, 9 and 12, or the ones in `-lz4levels`.
+
+To measure 7-Zip too, give the path and file name of `7z.exe` with `-7z`. It is measured with the same thread counts as zstd. All settings except the level and the thread count are 7-Zip's defaults. The levels are 1, 3, 5, 7 and 9, or the ones in `-7zlevels`. `-levels none` leaves zstd out. The high levels of 7-Zip need a lot of RAM, and they are slow with a single thread, see the table above.
 
 The results are written beside the exe:
 
@@ -166,9 +225,9 @@ The results are written beside the exe:
 |---|---|
 | `Benchmark_<date>_<time>.md` | The table, ready to paste into a Markdown document |
 | `Benchmark_<date>_<time>.csv` | The same table with every number in its own column |
-| `Benchmark_<date>_<time>.txt` | Name and size of the test file, CPU make, model and core count, zstd version |
+| `Benchmark_<date>_<time>.txt` | Name and size of the test file, CPU make, model and core count, zstd, LZ4 and 7-Zip versions |
 
-The compressed file is also written beside the exe while measuring, so that disk needs free space for it. Every result is decompressed once and compared with the test file. The memory numbers are a few MB lower than in the table above, because this program has no GUI.
+The compressed file is also written beside the exe while measuring, so that disk needs free space for it. Every zstd and LZ4 result is decompressed once and compared with the test file. 7-Zip archives are tested once with 7-Zip's own test command. The memory numbers of zstd are a few MB lower than in the table above, because this program has no GUI.
 
 ## Compatibility
 

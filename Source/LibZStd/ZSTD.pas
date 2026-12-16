@@ -188,8 +188,43 @@ function ZSTDDecompressStream(ASource, ADest: TStream; const AOption: TZSTDDecom
 function ZSTDDecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
   const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
 
-// Why the last ZSTDCompressStream/ZSTDDecompressStream call on the current thread returned False
-// ("ExceptionClass: message"), or '' when it succeeded or was cancelled. Kept per thread, like GetLastError.
+// The same for data in memory: ASource points to ASourceSize bytes. These never raise exceptions either.
+// The compressed data is the same format, so it can also be decompressed with the functions above, and the other way round.
+//
+// The result goes to one of these:
+// - ADest: TStream  written to the current position.
+// - ADest: TBytes   gets the right length. It can be the same array that ASource points to. Not changed on failure.
+// - ADest: Pointer  your own buffer of ADestCapacity bytes, which must not overlap with ASource. ADestSize = bytes used,
+//                   or 0 on failure. Fails if the result doesn't fit.
+//                   ZSTDMaxCompressedSize tells how big the buffer must be, so that compressed data always fits.
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TZSTDCompressOptions;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ALevel: Integer;
+  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; const AOption: TZSTDCompressOptions;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; ALevel: Integer;
+  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
+  out ADestSize: NativeInt; const AOption: TZSTDCompressOptions; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
+  out ADestSize: NativeInt; ALevel: Integer; AThreadCount: Integer = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+
+// ASource must have whole compressed data: anything missing from the end, or extra after it, is an error.
+// A few bytes can decompress to gigabytes. If the data isn't from a trusted source, use your own buffer: it sets the limit.
+function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
+  out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+
+// The most bytes that ASourceSize bytes can take when compressed. 0 = failed, see ZSTDLastError.
+function ZSTDMaxCompressedSize(ASourceSize: NativeInt): NativeInt;
+
+// Why the last call of the functions above on the current thread returned False ("ExceptionClass: message"),
+// or '' when it succeeded or was cancelled. Kept per thread, like GetLastError.
 function ZSTDLastError: string;
 
 type
@@ -206,6 +241,7 @@ type
   private
     FDest: TStream;
     FOptions: TZSTDCompressOptions;
+    FSourceSize: Int64; // if known beforehand, otherwise 0. Exactly this much must then be written.
     FStreamOutBufferSize: size_t;
     FStreamOutBuffer: Pointer;
     FStream: ZSTD_CStream;
@@ -254,8 +290,13 @@ type
 
 implementation
 
+uses
+  MemoryBase;
+
 const
   CopyBufferSize = 65536;
+  WorkBufferSize = 128 * 1024;       // for decompressing from memory to a stream
+  MaxStepSize    = 4 * 1024 * 1024;  // AIsCancelled is called at least this often when decompressing to memory
 
 resourcestring
   SAlreadyFinished = 'Cannot write: the compressed data is already finished, or an earlier write failed';
@@ -370,6 +411,29 @@ begin
   StrPLCopy(GZSTDLastError, E.ClassName + ': ' + E.Message, Length(GZSTDLastError) - 1);
 end;
 
+// For the functions that only have a level and a thread count. False = not valid, the reason is in ZSTDLastError.
+function MakeOptions(ALevel, AThreadCount: Integer; out AOptions: TZSTDCompressOptions): Boolean;
+begin
+  GZSTDLastError := '';
+  try
+    AOptions.Init;
+    AOptions.CompressionLevel := ALevel;
+    AOptions.ContentSizeFlag := True; // has an effect only when the size is known beforehand
+    // Official prebuilt libzstd.dll has no multi-threading (WorkersMax = 0): fall back to single-threaded
+    AOptions.Workers := AThreadCount;
+    if AOptions.Workers > AOptions.WorkersMax then
+      AOptions.Workers := AOptions.WorkersMax;
+    AOptions.Check;
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
 function ZSTDCompressStream(ASource, ADest: TStream; const AOption: TZSTDCompressOptions; ACount: Int64 = 0;
   const AIsCancelled: TFunc<Boolean> = nil): Boolean;
 begin
@@ -390,23 +454,7 @@ function ZSTDCompressStream(ASource, ADest: TStream; ALevel: Integer; AThreadCou
 var
   Options: TZSTDCompressOptions;
 begin
-  GZSTDLastError := '';
-  try
-    Options.Init;
-    Options.CompressionLevel := ALevel;
-    // Official prebuilt libzstd.dll has no multi-threading (WorkersMax = 0): fall back to single-threaded
-    Options.Workers := AThreadCount;
-    if Options.Workers > Options.WorkersMax then
-      Options.Workers := Options.WorkersMax;
-    Options.Check;
-    Result := DoCompressStream(ASource, ADest, Options, ACount, AIsCancelled);
-  except
-    on E: Exception do
-    begin
-      SetLastErrorFromException(E);
-      Result := False;
-    end;
-  end;
+  Result := MakeOptions(ALevel, AThreadCount, Options) and ZSTDCompressStream(ASource, ADest, Options, ACount, AIsCancelled);
 end;
 
 function ZSTDDecompressStream(ASource, ADest: TStream; const AOption: TZSTDDecompressOptions; ACount: Int64 = 0;
@@ -431,6 +479,281 @@ var
 begin
   Option.Init;
   Result := ZSTDDecompressStream(ASource, ADest, Option, ACount, AIsCancelled);
+end;
+
+//**************************************************************************************************
+// Data in memory
+//**************************************************************************************************
+
+function DoCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TZSTDCompressOptions;
+  const AIsCancelled: TFunc<Boolean>): Boolean;
+var
+  CompressStream: TZSTDCompressStream;
+  Source: PByte;
+  Count: Integer;
+begin
+  Result := False;
+  CheckMemory(ASource, ASourceSize);
+  CompressStream := TZSTDCompressStream.Create(ADest, AOption);
+  try
+    CompressStream.FSourceSize := ASourceSize;
+    Source := ASource;
+    while True do
+      begin
+        if IsCancelled(AIsCancelled) then
+          Exit; // Result = False; the finally block still frees everything
+        if ASourceSize = 0 then Break;
+        if ASourceSize > CopyBufferSize then Count := CopyBufferSize
+                                        else Count := ASourceSize;
+        CompressStream.WriteBuffer(Source^, Count);
+        Inc(Source, Count);
+        Dec(ASourceSize, Count);
+      end;
+    CompressStream.Finish;
+    Result := True;
+  finally
+    CompressStream.Abandon; // cancelled or failed: write nothing more to ADest
+    CompressStream.Free;
+  end;
+end;
+
+// ADest = nil: everything goes straight to ABuffer, and ADestSize tells how much.
+// Otherwise ABuffer is only a work buffer, and its contents are written to ADest after every step.
+function DoDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ABuffer: Pointer;
+  ABufferSize: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean>): Boolean; overload;
+var
+  Stream: ZSTD_DStream;
+  Input: ZSTD_inBuffer;
+  Output: ZSTD_outBuffer;
+  InputPos, OutputPos: size_t;
+  R: size_t;
+begin
+  Result := False;
+  ADestSize := 0;
+  CheckMemory(ASource, ASourceSize);
+  CheckMemory(ABuffer, ABufferSize);
+
+  Input.src := ASource;
+  Input.size := ASourceSize;
+  Input.pos := 0;
+  Output.dst := ABuffer;
+  Output.pos := 0;
+  R := 0; // 0 = between frames
+
+  Stream := ZSTD_createDStream;
+  if not Assigned(Stream) then
+    raise EOutOfMemory.Create('');
+  try
+    ZSTDCheck(sZSTD_initDStream, ZSTD_initDStream(Stream));
+    while True do
+      begin
+        if IsCancelled(AIsCancelled) then
+          Exit; // Result = False; the finally block still frees everything
+        if (R = 0) and (Input.pos = Input.size) then Break;
+
+        // When the whole rest of the buffer is offered at once, zstd can decompress a frame in one go, which is faster
+        Output.size := ABufferSize;
+        if Assigned(AIsCancelled) and (Output.size - Output.pos > MaxStepSize) then
+          Output.size := Output.pos + MaxStepSize;
+
+        InputPos := Input.pos;
+        OutputPos := Output.pos;
+        R := ZSTDCheck(sZSTD_decompressStream, ZSTD_decompressStream(Stream, Output, Input));
+        if (Input.pos = InputPos) and (Output.pos = OutputPos) then // can't continue
+          begin
+            if Output.pos = size_t(ABufferSize) then
+              raise EWriteError.CreateRes(@SBufferTooSmall);
+            if Input.pos = Input.size then
+              raise EReadError.CreateRes(@SIncompleteData);
+          end;
+
+        if Assigned(ADest) then
+          begin
+            ADest.WriteBuffer(ABuffer^, NativeInt(Output.pos));
+            Output.pos := 0;
+          end;
+      end;
+    ADestSize := Output.pos;
+    Result := True;
+  finally
+    ZSTD_freeDStream(Stream);
+  end;
+end;
+
+function DoDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
+  const AIsCancelled: TFunc<Boolean>): Boolean; overload;
+var
+  Buffer: Pointer;
+  Size: NativeInt;
+begin
+  GetMem(Buffer, WorkBufferSize);
+  try
+    Result := DoDecompressMemory(ASource, ASourceSize, ADest, Buffer, WorkBufferSize, Size, AIsCancelled);
+  finally
+    FreeMem(Buffer);
+  end;
+end;
+
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TZSTDCompressOptions;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+begin
+  GZSTDLastError := '';
+  try
+    Result := DoCompressMemory(ASource, ASourceSize, ADest, AOption, AIsCancelled);
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ALevel: Integer;
+  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Options: TZSTDCompressOptions;
+begin
+  Result := MakeOptions(ALevel, AThreadCount, Options) and ZSTDCompressMemory(ASource, ASourceSize, ADest, Options, AIsCancelled);
+end;
+
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; const AOption: TZSTDCompressOptions;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Dest: TResultStream;
+begin
+  GZSTDLastError := '';
+  try
+    Dest := TResultStream.Create;
+    try
+      Result := DoCompressMemory(ASource, ASourceSize, Dest, AOption, AIsCancelled);
+      if Result then
+        Dest.MoveTo(ADest);
+    finally
+      Dest.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; ALevel: Integer;
+  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Options: TZSTDCompressOptions;
+begin
+  Result := MakeOptions(ALevel, AThreadCount, Options) and ZSTDCompressMemory(ASource, ASourceSize, ADest, Options, AIsCancelled);
+end;
+
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
+  out ADestSize: NativeInt; const AOption: TZSTDCompressOptions; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Dest: TBufferStream;
+begin
+  ADestSize := 0;
+  GZSTDLastError := '';
+  try
+    Dest := TBufferStream.Create(ADest, ADestCapacity);
+    try
+      Result := DoCompressMemory(ASource, ASourceSize, Dest, AOption, AIsCancelled);
+      if Result then
+        ADestSize := Dest.Position;
+    finally
+      Dest.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
+  out ADestSize: NativeInt; ALevel: Integer; AThreadCount: Integer = 0;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Options: TZSTDCompressOptions;
+begin
+  ADestSize := 0;
+  Result := MakeOptions(ALevel, AThreadCount, Options) and
+    ZSTDCompressMemory(ASource, ASourceSize, ADest, ADestCapacity, ADestSize, Options, AIsCancelled);
+end;
+
+function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+begin
+  GZSTDLastError := '';
+  try
+    Result := DoDecompressMemory(ASource, ASourceSize, ADest, AIsCancelled);
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes;
+  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+var
+  Dest: TResultStream;
+begin
+  GZSTDLastError := '';
+  try
+    Dest := TResultStream.Create;
+    try
+      Result := DoDecompressMemory(ASource, ASourceSize, Dest, AIsCancelled);
+      if Result then
+        Dest.MoveTo(ADest);
+    finally
+      Dest.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
+  out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+begin
+  GZSTDLastError := '';
+  try
+    Result := DoDecompressMemory(ASource, ASourceSize, nil, ADest, ADestCapacity, ADestSize, AIsCancelled);
+  except
+    on E: Exception do
+    begin
+      ADestSize := 0;
+      SetLastErrorFromException(E);
+      Result := False;
+    end;
+  end;
+end;
+
+function ZSTDMaxCompressedSize(ASourceSize: NativeInt): NativeInt;
+begin
+  GZSTDLastError := '';
+  try
+    if ASourceSize < 0 then
+      raise EArgumentException.CreateRes(@SInvalidMemory);
+    Result := ZSTDCheck(sZSTD_compressBound, ZSTD_compressBound(ASourceSize));
+  except
+    on E: Exception do
+    begin
+      SetLastErrorFromException(E);
+      Result := 0;
+    end;
+  end;
 end;
 
 //**************************************************************************************************
@@ -819,6 +1142,8 @@ begin
       ZSTDCheck(sZSTD_CCtx_setParameter, ZSTD_CCtx_setParameter(FStream, ZSTD_c_nbWorkers, FOptions.Workers));
       ZSTDCheck(sZSTD_CCtx_setParameter, ZSTD_CCtx_setParameter(FStream, ZSTD_c_jobSize, FOptions.JobSize));
       ZSTDCheck(sZSTD_CCtx_setParameter, ZSTD_CCtx_setParameter(FStream, ZSTD_c_overlapLog, FOptions.OverlapLog));
+      if FSourceSize > 0 then // zstd picks better settings for small data when it knows the size
+        ZSTDCheck(sZSTD_CCtx_setPledgedSrcSize, ZSTD_CCtx_setPledgedSrcSize(FStream, FSourceSize));
     end;
 
   Input.src := @ABuffer;

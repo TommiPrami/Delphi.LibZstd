@@ -17,21 +17,29 @@ type
     class function Current: TCpuInfo; static;
   end;
 
+  // One level of one algorithm
+  TBenchmarkRow = record
+    Algorithm: string;
+    Level: Integer;
+    Results: TArray<TMeasurement>; // one for every item in TBenchmark.Threads
+    function HasResults: Boolean;
+  end;
+
   TBenchmark = record
   private
-    function HasResults(ALevelIndex: Integer): Boolean;
-    function MultithreadedResult(ALevelIndex: Integer): TMeasurement;
+    function MultithreadedResult(const ARow: TBenchmarkRow): TMeasurement;
     function MultithreadedText: string;
     function SingleThreadedIndex: Integer;
     function SizeText(ASize: Int64): string;
   public
     SourceFileName: string;
     SourceSize: Int64;
-    Levels: TArray<Integer>;
-    Threads: TArray<Integer>;                // 0 = single-threaded, other values = worker threads
-    Results: TArray<TArray<TMeasurement>>;   // [level index, thread index]
+    Threads: TArray<Integer>; // 0 = single-threaded, other values = worker threads
+    Rows: TArray<TBenchmarkRow>;
     RunsText: string;
-    ZstdVersion: string;
+    ZstdVersion: string;      // '' = not measured
+    LZ4Version: string;       // '' = not measured
+    SevenZipVersion: string;  // '' = not measured
     Started: TDateTime;
     function Ratio(const AResult: TMeasurement): Double;
     function Speed(const AResult: TMeasurement): Double; // MB/s
@@ -141,21 +149,22 @@ begin
     Result := SourceSize / MEGABYTE / AResult.Seconds;
 end;
 
-function TBenchmark.HasResults(ALevelIndex: Integer): Boolean;
+function TBenchmarkRow.HasResults: Boolean;
 begin
-  for var LResult in Results[ALevelIndex] do
+  for var LResult in Results do
     if LResult.Done then
       Exit(True);
 
   Result := False;
 end;
 
-// The compressed data is the same with any number of worker threads, so one ratio column is enough for all of them
-function TBenchmark.MultithreadedResult(ALevelIndex: Integer): TMeasurement;
+// The compressed data is the same with any number of worker threads, so one ratio column is enough for all of them.
+// For 7-Zip that is true only from 2 threads up, so this takes the highest thread count.
+function TBenchmark.MultithreadedResult(const ARow: TBenchmarkRow): TMeasurement;
 begin
-  for var LIndex := 0 to High(Threads) do
-    if (Threads[LIndex] > 0) and Results[ALevelIndex, LIndex].IsOK then
-      Exit(Results[ALevelIndex, LIndex]);
+  for var LIndex := High(Threads) downto 0 do
+    if (Threads[LIndex] > 0) and ARow.Results[LIndex].IsOK then
+      Exit(ARow.Results[LIndex]);
 
   Result := Default(TMeasurement);
 end;
@@ -224,7 +233,7 @@ var
 begin
   LLines := TStringList.Create;
   try
-    var LHeader: TArray<string> := ['Level'];
+    var LHeader: TArray<string> := ['Algorithm', 'Level'];
     if SingleThreadedIndex >= 0 then
       LHeader := LHeader + ['Ratio (file size), ' + ThreadsText(0)];
     if not MultithreadedText.IsEmpty then
@@ -235,18 +244,18 @@ begin
       LHeader := LHeader + ['Memory MB, ' + ThreadsText(LThreads)];
 
     LLines.Add('| ' + string.Join(' | ', LHeader) + ' |');
-    LLines.Add('|' + StringOfChar('#', Length(LHeader)).Replace('#', '--:|'));
+    LLines.Add('|---|' + StringOfChar('#', Length(LHeader) - 1).Replace('#', '--:|'));
 
-    for var LLevelIndex := 0 to High(Levels) do
-      if HasResults(LLevelIndex) then
+    for var LRow in Rows do
+      if LRow.HasResults then
       begin
-        var LCells: TArray<string> := [Levels[LLevelIndex].ToString];
+        var LCells: TArray<string> := [LRow.Algorithm, LRow.Level.ToString];
         if SingleThreadedIndex >= 0 then
-          LCells := LCells + [RatioCell(Results[LLevelIndex, SingleThreadedIndex])];
+          LCells := LCells + [RatioCell(LRow.Results[SingleThreadedIndex])];
         if not MultithreadedText.IsEmpty then
-          LCells := LCells + [RatioCell(MultithreadedResult(LLevelIndex))];
+          LCells := LCells + [RatioCell(MultithreadedResult(LRow))];
 
-        for var LResult in Results[LLevelIndex] do
+        for var LResult in LRow.Results do
           if LResult.IsOK then
             LCells := LCells + [FormatSpeed(Speed(LResult)) + ' (' + FormatNumber('0.00', LResult.Seconds) + 's)']
           else if LResult.Done then
@@ -254,7 +263,7 @@ begin
           else
             LCells := LCells + [NO_VALUE];
 
-        for var LResult in Results[LLevelIndex] do
+        for var LResult in LRow.Results do
           if LResult.IsOK then
             LCells := LCells + [FormatNumber('0', LResult.PeakMemory / MEGABYTE)]
           else
@@ -285,7 +294,7 @@ var
 begin
   LLines := TStringList.Create;
   try
-    var LHeader: TArray<string> := ['Level'];
+    var LHeader: TArray<string> := ['Algorithm', 'Level'];
     if SingleThreadedIndex >= 0 then
       LHeader := LHeader + ['Ratio (' + ThreadsText(0) + ')', 'File size bytes (' + ThreadsText(0) + ')'];
     if not MultithreadedText.IsEmpty then
@@ -297,22 +306,22 @@ begin
 
     LLines.Add(string.Join(',', LHeader));
 
-    for var LLevelIndex := 0 to High(Levels) do
-      if HasResults(LLevelIndex) then
+    for var LRow in Rows do
+      if LRow.HasResults then
       begin
-        var LCells: TArray<string> := [Levels[LLevelIndex].ToString];
+        var LCells: TArray<string> := [LRow.Algorithm, LRow.Level.ToString];
         if SingleThreadedIndex >= 0 then
-          LCells := LCells + RatioCells(Results[LLevelIndex, SingleThreadedIndex]);
+          LCells := LCells + RatioCells(LRow.Results[SingleThreadedIndex]);
         if not MultithreadedText.IsEmpty then
-          LCells := LCells + RatioCells(MultithreadedResult(LLevelIndex));
+          LCells := LCells + RatioCells(MultithreadedResult(LRow));
 
-        for var LResult in Results[LLevelIndex] do
+        for var LResult in LRow.Results do
           if LResult.IsOK then
             LCells := LCells + [FormatNumber('0.0', Speed(LResult)), FormatNumber('0.000', LResult.Seconds)]
           else
             LCells := LCells + ['', ''];
 
-        for var LResult in Results[LLevelIndex] do
+        for var LResult in LRow.Results do
           if LResult.IsOK then
             LCells := LCells + [FormatNumber('0.0', LResult.PeakMemory / MEGABYTE)]
           else
@@ -343,7 +352,12 @@ begin
     LLines.Add('CPU model:   ' + LCpu.Model);
     LLines.Add('CPU cores:   ' + LCpu.Cores.ToString + ' (' + LCpu.Threads.ToString + ' threads)');
     LLines.Add('');
-    LLines.Add('zstd:        ' + ZstdVersion + {$IFDEF WIN64}', Win64'{$ELSE}', Win32'{$ENDIF});
+    if not ZstdVersion.IsEmpty then
+      LLines.Add('zstd:        ' + ZstdVersion + {$IFDEF WIN64}', Win64'{$ELSE}', Win32'{$ENDIF});
+    if not LZ4Version.IsEmpty then
+      LLines.Add('LZ4:         ' + LZ4Version + {$IFDEF WIN64}', Win64'{$ELSE}', Win32'{$ENDIF});
+    if not SevenZipVersion.IsEmpty then
+      LLines.Add('7-Zip:       ' + SevenZipVersion + ', default settings (LZMA2) except the thread count');
     LLines.Add('Runs:        ' + RunsText);
     LLines.Add('Started:     ' + FormatDateTime('yyyy-mm-dd hh:nn', Started, TFormatSettings.Invariant));
     Result := LLines.Text;
