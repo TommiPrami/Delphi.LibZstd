@@ -235,7 +235,7 @@ The goal is to support Delphi 11 and later, and to keep up with new versions. Ol
 - [ ] Win64 ARM
 
 **Library**
-- [ ] Support more of zstd's features
+- [x] Support more of zstd's features
 - [x] Archives with multiple files
   - [x] Different compression level per file type
 - [ ] Test with Delphi 11 and 12
