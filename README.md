@@ -163,6 +163,8 @@ The tests use the `libzstd.dll` made by the [build scripts](libzstd-dll/BuildScr
 
 The test file is a 2.98 GB Firebird database. zstd is compared with LZ4, and with 7-Zip using its default method LZMA2. Only the compression level and the thread count were set, all other settings are defaults.
 
+Computer used has Intel Core i7-14700, with 28 logical cores and 64GB of memory. 
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Images/Benchmark-dark.svg">
   <img alt="Time, memory and compression ratio of zstd, LZ4 and 7z LZMA2 at each compression level, single-threaded and with 8 and 28 threads. The numbers are in the table below." src="Images/Benchmark-light.svg">
