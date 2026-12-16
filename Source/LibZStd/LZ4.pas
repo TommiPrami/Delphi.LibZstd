@@ -133,11 +133,17 @@ type
   protected
     procedure CheckLevel(ALevel: Integer); override;
     function CreateCompressStream(ADest: TStream; ALevel: Integer): TCustomCompressStream; override;
+  public
+    // ADllName: path and file name of the DLL, '' = the default, see LZ4DllName in unit LZ4Lib.
+    // The whole program uses the same DLL. Raises an exception if another one is already loaded, or if this one can't be used.
+    constructor Create(ADefaultLevel: Integer; const ADllName: string = '');
   end;
 
   TLZ4ArchiveDecompressor = class(TCustomArchiveDecompressor)
   protected
     function CreateDecompressStream(ASource: TStream): TStream; override;
+  public
+    constructor Create(const ADllName: string = ''); // ADllName: the same as in TLZ4ArchiveCompressor
   end;
 
 implementation
@@ -950,6 +956,13 @@ end;
 // TLZ4ArchiveCompressor
 //**************************************************************************************************
 
+constructor TLZ4ArchiveCompressor.Create(ADefaultLevel: Integer; const ADllName: string);
+begin
+  if ADllName <> '' then
+    LZ4LoadDll(ADllName); // first: checking the level needs the DLL
+  inherited Create(ADefaultLevel);
+end;
+
 procedure TLZ4ArchiveCompressor.CheckLevel(ALevel: Integer);
 var
   Options: TLZ4CompressOptions;
@@ -971,6 +984,13 @@ end;
 //**************************************************************************************************
 // TLZ4ArchiveDecompressor
 //**************************************************************************************************
+
+constructor TLZ4ArchiveDecompressor.Create(const ADllName: string);
+begin
+  if ADllName <> '' then
+    LZ4LoadDll(ADllName);
+  inherited Create;
+end;
 
 function TLZ4ArchiveDecompressor.CreateDecompressStream(ASource: TStream): TStream;
 begin

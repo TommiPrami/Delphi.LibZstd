@@ -21,14 +21,14 @@ git clone --recurse-submodules https://github.com/TommiPrami/Delphi.LibZstd
    - build it with [these scripts](libzstd-dll/BuildScripts/README.md) to get multithreading, or
    - take it from the [official releases](https://github.com/meta/zstd/releases), which are single-threaded.
 
+The `libzstd.dll` beside the exe is used by default. If there isn't one, Windows searches for it, for example in `PATH`. To use another DLL, set `ZSTDDllName` (in `ZSTDLib.pas`) to its path and file name before anything else, or call `ZSTDLoadDll`. The DLL is loaded only once, so the whole program uses the same one. LZ4 works the same way, with `liblz4.dll`, `LZ4DllName` and `LZ4LoadDll`.
+
 ```pascal
 uses
-  System.Classes, System.SysUtils, ZSTDLib, ZSTD;
+  System.Classes, System.SysUtils, ZSTD;
 
 procedure CompressFile(const ASource, ADest: string);
 begin
-  ZSTDDllName := 'libzstd.dll';
-
   var LSource := TFileStream.Create(ASource, fmOpenRead or fmShareDenyWrite);
   try
     var LDest := TFileStream.Create(ADest, fmCreate);
@@ -53,15 +53,13 @@ end;
 
 ```pascal
 uses
-  System.Classes, System.SysUtils, ZSTDLib, ZSTD;
+  System.Classes, System.SysUtils, ZSTD;
 
 procedure MemoryExample(AData: Pointer; ASize: NativeInt; ADestStream: TStream);
 var
   LCompressed, LBuffer: TBytes;
   LBufferUsed: NativeInt;
 begin
-  ZSTDDllName := 'libzstd.dll';
-
   // To a stream, level 3
   if not ZSTDCompressMemory(AData, ASize, ADestStream, 3) then
     raise Exception.Create(ZSTDLastError);
@@ -94,12 +92,10 @@ The archive classes pack files and folders into normal `.tar.zst` and `.tar.lz4`
 
 ```pascal
 uses
-  System.SysUtils, ArchiveBase, ZSTDLib, ZSTD;
+  System.SysUtils, ArchiveBase, ZSTD;
 
 procedure Backup;
 begin
-  ZSTDDllName := 'libzstd.dll';
-
   var LCompressor := TZSTDArchiveCompressor.Create(6); // default compression level
   try
     LCompressor.ThreadCount := 4; // only in the ZSTD class
@@ -117,8 +113,6 @@ end;
 
 procedure Restore;
 begin
-  ZSTDDllName := 'libzstd.dll';
-
   var LDecompressor := TZSTDArchiveDecompressor.Create;
   try
     if not LDecompressor.ExtractArchive('backup.tar.zst', 'C:\Restore') then
@@ -130,6 +124,7 @@ end;
 ```
 
 - The compressor's constructor and `RegisterLevel` raise an exception if the format doesn't have that compression level. The other functions return `True` or `False`, and `LastError` has the reason.
+- The constructors have an optional last parameter for the DLL, for example `TZSTDArchiveCompressor.Create(6, 'C:\Libs\libzstd.dll')` or `TZSTDArchiveDecompressor.Create('C:\Libs\libzstd.dll')`. They raise an exception if it can't be loaded, or if the program already uses another DLL of the same library.
 - The compressors also have `AddStream`, and the decompressors `ListArchive` and `ExtractFile`. Archives can be read from and written to a `TStream` instead of a file. Set `IsCancelled` to cancel from your own code.
 - File names, sizes and modification times are stored, but not attributes or access rights. Links are left out and listed in `Skipped`.
 - The formats have no index, so listing the files reads through the whole archive, and extracting one file reads up to that file.

@@ -389,9 +389,7 @@ begin
   // Something that always exists, so that the demo can be tried right away
   EditFileName.Text := ParamStr(0);
 
-  ZSTDDllName := 'libzstd.dll';
-
-  // The DLL is loaded on the first call
+  // The DLL is loaded on the first call: libzstd.dll beside the exe, or if it isn't there, wherever Windows finds it
   try
     ZSTD_versionNumber;
   except
@@ -402,7 +400,7 @@ begin
       TrackBarThreadCount.Enabled := False;
       // With no DLL the exception only says "procedure could not be found"
       if GetModuleHandle(PChar(ZSTDDllName)) = 0 then
-        MemoLog.Lines.Add('No ' + {$IFDEF WIN64}'64'{$ELSE}'32'{$ENDIF} + '-bit ' + ZSTDDllName + ' found.')
+        MemoLog.Lines.Add('No ' + {$IFDEF WIN64}'64'{$ELSE}'32'{$ENDIF} + '-bit ' + ExtractFileName(ZSTDDllName) + ' found.')
       else
         MemoLog.Lines.Add('Could not use ' + GetModuleName(GetModuleHandle(PChar(ZSTDDllName))) + ': ' + E.Message);
       MemoLog.Lines.Add('Copy it to: ' + ExtractFilePath(ParamStr(0)));
@@ -432,7 +430,7 @@ begin
     LabelThreadCount.Caption := 'Thread count (not supported by this libzstd.dll)';
 
   MemoLog.Lines.Add('libzstd ' + string(AnsiString(ZSTD_versionString)) + ', max worker threads: ' + LWorkersMax.ToString);
-  // Windows also searches PATH, so show which DLL was found
+  // It can also come from PATH, so show which DLL was found
   MemoLog.Lines.Add('Loaded from ' + GetModuleName(GetModuleHandle(PChar(ZSTDDllName))));
 
   if LWorkersMax = 0 then

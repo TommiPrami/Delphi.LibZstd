@@ -90,7 +90,8 @@ begin
   Writeln('Ctrl+C stops the benchmark and keeps the results so far.');
 end;
 
-// ACallDll calls any function of the DLL: the DLL is loaded on the first call
+// ACallDll calls any function of the DLL: the DLL is loaded on the first call.
+// It is the one beside the exe, or if it isn't there, the one that Windows finds.
 procedure CheckDll(const ADllName, AHelp: string; const ACallDll: TProc);
 begin
   try
@@ -112,8 +113,7 @@ end;
 
 procedure CheckZstdDll;
 begin
-  ZSTDDllName := 'libzstd.dll';
-  CheckDll(ZSTDDllName, 'See libzstd-dll\BuildScripts\README.md for how to build it.',
+  CheckDll('libzstd.dll', 'See libzstd-dll\BuildScripts\README.md for how to build it.',
     procedure
     begin
       ZSTD_versionNumber;
@@ -122,8 +122,7 @@ end;
 
 procedure CheckLZ4Dll;
 begin
-  LZ4DllName := 'liblz4.dll';
-  CheckDll(LZ4DllName, 'It is part of LZ4: https://github.com/lz4/lz4',
+  CheckDll('liblz4.dll', 'It is part of LZ4: https://github.com/lz4/lz4',
     procedure
     begin
       LZ4_versionNumber;

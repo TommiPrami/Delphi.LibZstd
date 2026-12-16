@@ -79,15 +79,39 @@ type
     procedure CutArchiveFails;
   end;
 
-  TZSTDArchiveTests = class(TCustomArchiveTests)
+  // The formats that need a DLL. It is already loaded when these run, see LZSTests.Common.
+  TCustomDllArchiveTests = class abstract(TCustomArchiveTests)
   protected
+    function DllName: string; virtual; abstract; // the loaded one
+    function CreateCompressorWithDll(const ADllName: string): TCustomArchiveCompressor; virtual; abstract;
+    function CreateDecompressorWithDll(const ADllName: string): TCustomArchiveDecompressor; virtual; abstract;
+    procedure CheckDllFails(const ADllName, AExpectedError: string);
+  public
+    [Test]
+    procedure LoadedDllIsAccepted;
+    [Test]
+    procedure MissingDllRaises;
+    [Test]
+    procedure WrongDllRaises;
+    [Test]
+    procedure SecondDllRaises;
+  end;
+
+  TZSTDArchiveTests = class(TCustomDllArchiveTests)
+  protected
+    function DllName: string; override;
+    function CreateCompressorWithDll(const ADllName: string): TCustomArchiveCompressor; override;
+    function CreateDecompressorWithDll(const ADllName: string): TCustomArchiveDecompressor; override;
     function CreateCompressor(ADefaultLevel: Integer): TCustomArchiveCompressor; override;
     function CreateDecompressor: TCustomArchiveDecompressor; override;
     function MaxLevel: Integer; override;
   end;
 
-  TLZ4ArchiveTests = class(TCustomArchiveTests)
+  TLZ4ArchiveTests = class(TCustomDllArchiveTests)
   protected
+    function DllName: string; override;
+    function CreateCompressorWithDll(const ADllName: string): TCustomArchiveCompressor; override;
+    function CreateDecompressorWithDll(const ADllName: string): TCustomArchiveDecompressor; override;
     function CreateCompressor(ADefaultLevel: Integer): TCustomArchiveCompressor; override;
     function CreateDecompressor: TCustomArchiveDecompressor; override;
     function MaxLevel: Integer; override;
@@ -121,7 +145,7 @@ procedure RegisterArchiveTests;
 implementation
 
 uses
-  System.DateUtils, System.IOUtils, LZSTests.Common, ZSTD, LZ4;
+  Winapi.Windows, System.DateUtils, System.IOUtils, LZSTests.Common, ZSTDLib, ZSTD, LZ4Lib, LZ4;
 
 procedure RegisterArchiveTests;
 begin
@@ -542,8 +566,74 @@ begin
 end;
 
 //**************************************************************************************************
+// TCustomDllArchiveTests
+//**************************************************************************************************
+
+procedure TCustomDllArchiveTests.CheckDllFails(const ADllName, AExpectedError: string);
+begin
+  for var LIsCompressor in [False, True] do
+  begin
+    var LError := 'no exception';
+    try
+      if LIsCompressor then
+        CreateCompressorWithDll(ADllName).Free
+      else
+        CreateDecompressorWithDll(ADllName).Free;
+    except
+      on E: Exception do
+        LError := E.Message;
+    end;
+    Assert.Contains(LError, AExpectedError);
+  end;
+
+  MakeArchive; // the loaded DLL must still work
+end;
+
+procedure TCustomDllArchiveTests.LoadedDllIsAccepted;
+begin
+  CreateCompressorWithDll(DllName).Free;
+  CreateDecompressorWithDll(DllName).Free;
+  MakeFile('a.txt', TextData(1000));
+  MakeArchive;
+end;
+
+procedure TCustomDllArchiveTests.MissingDllRaises;
+begin
+  CheckDllFails('C:\No such folder\no.dll', 'Could not load C:\No such folder\no.dll');
+end;
+
+procedure TCustomDllArchiveTests.WrongDllRaises;
+begin
+  CheckDllFails('kernel32.dll', 'kernel32.dll is not a');
+end;
+
+// The same library, but a different file: one program can only use one of them
+procedure TCustomDllArchiveTests.SecondDllRaises;
+begin
+  var LCopy := SourceFolder + 'copy.dll';
+  TFile.Copy(GetModuleName(GetModuleHandle(PChar(DllName))), LCopy);
+  CheckDllFails(LCopy, 'already uses');
+  TFile.Delete(LCopy); // works only if it was unloaded
+end;
+
+//**************************************************************************************************
 // TZSTDArchiveTests
 //**************************************************************************************************
+
+function TZSTDArchiveTests.DllName: string;
+begin
+  Result := ZSTDDllName;
+end;
+
+function TZSTDArchiveTests.CreateCompressorWithDll(const ADllName: string): TCustomArchiveCompressor;
+begin
+  Result := TZSTDArchiveCompressor.Create(DEFAULT_LEVEL, ADllName);
+end;
+
+function TZSTDArchiveTests.CreateDecompressorWithDll(const ADllName: string): TCustomArchiveDecompressor;
+begin
+  Result := TZSTDArchiveDecompressor.Create(ADllName);
+end;
 
 function TZSTDArchiveTests.CreateCompressor(ADefaultLevel: Integer): TCustomArchiveCompressor;
 begin
@@ -563,6 +653,21 @@ end;
 //**************************************************************************************************
 // TLZ4ArchiveTests
 //**************************************************************************************************
+
+function TLZ4ArchiveTests.DllName: string;
+begin
+  Result := LZ4DllName;
+end;
+
+function TLZ4ArchiveTests.CreateCompressorWithDll(const ADllName: string): TCustomArchiveCompressor;
+begin
+  Result := TLZ4ArchiveCompressor.Create(DEFAULT_LEVEL, ADllName);
+end;
+
+function TLZ4ArchiveTests.CreateDecompressorWithDll(const ADllName: string): TCustomArchiveDecompressor;
+begin
+  Result := TLZ4ArchiveDecompressor.Create(ADllName);
+end;
 
 function TLZ4ArchiveTests.CreateCompressor(ADefaultLevel: Integer): TCustomArchiveCompressor;
 begin

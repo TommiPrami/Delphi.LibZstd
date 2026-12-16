@@ -279,6 +279,10 @@ type
     procedure CheckLevel(ALevel: Integer); override;
     function CreateCompressStream(ADest: TStream; ALevel: Integer): TCustomCompressStream; override;
   public
+    // ADllName: path and file name of the DLL, '' = the default, see ZSTDDllName in unit ZSTDLib.
+    // The whole program uses the same DLL. Raises an exception if another one is already loaded, or if this one can't be used.
+    constructor Create(ADefaultLevel: Integer; const ADllName: string = '');
+
     // Worker threads for compression. 0 = single-threaded, also when the DLL has no multi-threading
     property ThreadCount: Integer read FThreadCount write FThreadCount;
   end;
@@ -286,6 +290,8 @@ type
   TZSTDArchiveDecompressor = class(TCustomArchiveDecompressor)
   protected
     function CreateDecompressStream(ASource: TStream): TStream; override;
+  public
+    constructor Create(const ADllName: string = ''); // ADllName: the same as in TZSTDArchiveCompressor
   end;
 
 implementation
@@ -1316,6 +1322,13 @@ end;
 // TZSTDArchiveCompressor
 //**************************************************************************************************
 
+constructor TZSTDArchiveCompressor.Create(ADefaultLevel: Integer; const ADllName: string);
+begin
+  if ADllName <> '' then
+    ZSTDLoadDll(ADllName); // first: checking the level needs the DLL
+  inherited Create(ADefaultLevel);
+end;
+
 procedure TZSTDArchiveCompressor.CheckLevel(ALevel: Integer);
 var
   Options: TZSTDCompressOptions;
@@ -1343,6 +1356,13 @@ end;
 //**************************************************************************************************
 // TZSTDArchiveDecompressor
 //**************************************************************************************************
+
+constructor TZSTDArchiveDecompressor.Create(const ADllName: string);
+begin
+  if ADllName <> '' then
+    ZSTDLoadDll(ADllName);
+  inherited Create;
+end;
 
 function TZSTDArchiveDecompressor.CreateDecompressStream(ASource: TStream): TStream;
 begin

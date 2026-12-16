@@ -72,8 +72,14 @@ const
   LZ4DllName = 'liblz4.dll';
 {$ELSE}
 var
+  // The DLL to use, with or without a path. Set it before anything else: the DLL is loaded on the first call, and only once.
+  // Empty (default) = liblz4.dll beside the exe. If it isn't there, Windows searches for it, for example in PATH.
   LZ4DllName: UnicodeString;
 {$ENDIF}
+
+// Loads the given DLL now, instead of on the first call. ADllName: path and file name, '' = the default, see LZ4DllName.
+// The whole program uses the same DLL. Raises an exception if another one is already loaded, or if this one can't be used.
+procedure LZ4LoadDll(const ADllName: string);
 
 const
   sLZ4_versionNumber                 = 'LZ4_versionNumber';
@@ -1004,6 +1010,20 @@ begin
   Result := 65536 + 14 + mbs;
 end;
 
+resourcestring
+  SDllNotLoaded = 'Could not load %s: %s';
+  SDllNotValid  = '%s is not a LZ4 library';
+  SDllInUse     = 'Could not use %s: the program already uses %s';
+  SDllStatic    = 'Could not use %s: the program is linked to %s';
+
+{$IFDEF LZ4_STATIC_LINKING}
+procedure LZ4LoadDll(const ADllName: string);
+begin
+  if (ADllName <> '') and not SameText(ADllName, LZ4DllName) then
+    raise Exception.CreateResFmt(@SDllStatic, [ADllName, LZ4DllName]);
+end;
+{$ENDIF}
+
 {$IFNDEF LZ4_STATIC_LINKING}
 type
   TLZ4_versionNumber = function: int; cdecl;
@@ -1119,11 +1139,22 @@ var
   _LZ4F_decompress: TLZ4F_decompress;
   _LZ4F_resetDecompressionContext: TLZ4F_resetDecompressionContext;
 
+function DefaultDllName: string;
+const
+  FileName = 'liblz4.dll';
+begin
+  Result := ExtractFilePath(ParamStr(0)) + FileName;
+  if not FileExists(Result) then
+    Result := FileName;
+end;
+
 procedure InitLZ4;
 begin
   EnterCriticalSection(LZ4Lock);
   try
     if LZ4 <> 0 then Exit;
+    if LZ4DllName = '' then
+      LZ4DllName := DefaultDllName;
     LZ4 := LoadLibraryW(PWideChar(LZ4DllName));
     if LZ4 = 0 then Exit;
 
@@ -1189,6 +1220,37 @@ end;
 procedure DoneLZ4;
 begin
   if LZ4 <> 0 then FreeLibrary(LZ4);
+end;
+
+procedure LZ4LoadDll(const ADllName: string);
+var
+  Module: HMODULE;
+  Name: string;
+begin
+  EnterCriticalSection(LZ4Lock);
+  try
+    Name := ADllName;
+    if Name = '' then Name := LZ4DllName;
+    if Name = '' then Name := DefaultDllName;
+
+    Module := LoadLibraryW(PWideChar(Name)); // the same handle as before, if this DLL is already loaded
+    if Module = 0 then
+      raise Exception.CreateResFmt(@SDllNotLoaded, [Name, SysErrorMessage(GetLastError)]);
+    try
+      if GetProcAddress(Module, sLZ4_versionNumber) = nil then
+        raise Exception.CreateResFmt(@SDllNotValid, [Name]);
+      if (LZ4 <> 0) and (LZ4 <> Module) then
+        raise Exception.CreateResFmt(@SDllInUse, [Name, GetModuleName(LZ4)]);
+
+      if LZ4 = 0 then
+        LZ4DllName := Name;
+      InitLZ4;
+    finally
+      FreeLibrary(Module); // InitLZ4 loaded it too, so this only decreases the reference count
+    end;
+  finally
+    LeaveCriticalSection(LZ4Lock);
+  end;
 end;
 
 function LZ4_versionNumber: int;

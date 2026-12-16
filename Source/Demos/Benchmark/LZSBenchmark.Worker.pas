@@ -224,9 +224,6 @@ procedure RunWorkerProcess;
 var
   LMeasurement: TMeasurement;
 begin
-  ZSTDDllName := 'libzstd.dll';
-  LZ4DllName := 'liblz4.dll';
-
   try
     var LLibrary := TCompressionLibrary(ParamStr(2).ToInteger);
     LMeasurement := Compress(LLibrary, ParamStr(3), ParamStr(4).ToInteger, ParamStr(5).ToInteger);

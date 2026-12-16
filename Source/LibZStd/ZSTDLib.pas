@@ -24,8 +24,14 @@ const
   ZSTDDllName = 'libzstd.dll';
 {$ELSE}
 var
+  // The DLL to use, with or without a path. Set it before anything else: the DLL is loaded on the first call, and only once.
+  // Empty (default) = libzstd.dll beside the exe. If it isn't there, Windows searches for it, for example in PATH.
   ZSTDDllName: UnicodeString;
 {$ENDIF}
+
+// Loads the given DLL now, instead of on the first call. ADllName: path and file name, '' = the default, see ZSTDDllName.
+// The whole program uses the same DLL. Raises an exception if another one is already loaded, or if this one can't be used.
+procedure ZSTDLoadDll(const ADllName: string);
 
 const
   sZSTD_versionNumber                       = 'ZSTD_versionNumber';
@@ -1058,6 +1064,20 @@ begin
     ZSTDError(AFunctionName, ACode);
 end;
 
+resourcestring
+  SDllNotLoaded = 'Could not load %s: %s';
+  SDllNotValid  = '%s is not a zstd library';
+  SDllInUse     = 'Could not use %s: the program already uses %s';
+  SDllStatic    = 'Could not use %s: the program is linked to %s';
+
+{$IFDEF ZSTD_STATIC_LINKING}
+procedure ZSTDLoadDll(const ADllName: string);
+begin
+  if (ADllName <> '') and not SameText(ADllName, ZSTDDllName) then
+    raise Exception.CreateResFmt(@SDllStatic, [ADllName, ZSTDDllName]);
+end;
+{$ENDIF}
+
 {$IFNDEF ZSTD_STATIC_LINKING}
 type
   TZSTD_versionNumber = function: unsigned; cdecl;
@@ -1194,11 +1214,22 @@ var
   _ZSTD_sizeof_CDict: TZSTD_sizeof_CDict;
   _ZSTD_sizeof_DDict: TZSTD_sizeof_DDict;
 
+function DefaultDllName: string;
+const
+  FileName = 'libzstd.dll';
+begin
+  Result := ExtractFilePath(ParamStr(0)) + FileName;
+  if not FileExists(Result) then
+    Result := FileName;
+end;
+
 procedure InitZSTD;
 begin
   EnterCriticalSection(ZSTDLock);
   try
     if ZSTD <> 0 then Exit;
+    if ZSTDDllName = '' then
+      ZSTDDllName := DefaultDllName;
     ZSTD := LoadLibraryW(PWideChar(ZSTDDllName));
     if ZSTD = 0 then Exit;
 
@@ -1274,6 +1305,37 @@ end;
 procedure DoneZSTD;
 begin
   if ZSTD <> 0 then FreeLibrary(ZSTD);
+end;
+
+procedure ZSTDLoadDll(const ADllName: string);
+var
+  Module: HMODULE;
+  Name: string;
+begin
+  EnterCriticalSection(ZSTDLock);
+  try
+    Name := ADllName;
+    if Name = '' then Name := ZSTDDllName;
+    if Name = '' then Name := DefaultDllName;
+
+    Module := LoadLibraryW(PWideChar(Name)); // the same handle as before, if this DLL is already loaded
+    if Module = 0 then
+      raise Exception.CreateResFmt(@SDllNotLoaded, [Name, SysErrorMessage(GetLastError)]);
+    try
+      if GetProcAddress(Module, sZSTD_versionNumber) = nil then
+        raise Exception.CreateResFmt(@SDllNotValid, [Name]);
+      if (ZSTD <> 0) and (ZSTD <> Module) then
+        raise Exception.CreateResFmt(@SDllInUse, [Name, GetModuleName(ZSTD)]);
+
+      if ZSTD = 0 then
+        ZSTDDllName := Name;
+      InitZSTD;
+    finally
+      FreeLibrary(Module); // InitZSTD loaded it too, so this only decreases the reference count
+    end;
+  finally
+    LeaveCriticalSection(ZSTDLock);
+  end;
 end;
 
 function ZSTD_versionNumber: unsigned;
