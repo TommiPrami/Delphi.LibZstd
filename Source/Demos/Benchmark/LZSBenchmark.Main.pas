@@ -7,7 +7,7 @@ procedure RunBenchmark;
 implementation
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils,
+  Winapi.Windows, System.SysUtils, System.Classes, System.Generics.Collections, System.IOUtils, System.Math,
   LZSBenchmark.Report, LZSBenchmark.Worker, ZSTD, ZSTDLib, LZ4, LZ4Lib;
 
 const
@@ -192,7 +192,10 @@ begin
     else if (LSwitch = '-levels') and SameText(LParam, NO_LEVELS) then
       LIsZstdMeasured := False
     else if LSwitch = '-levels' then
-      AddNumbers(Result.Levels, LParam, LSwitch, 1, TZSTDCompressStream.MaxLevel)
+    begin
+      CheckZstdDll; // the highest level comes from the DLL
+      AddNumbers(Result.Levels, LParam, LSwitch, 1, TZSTDCompressStream.MaxLevel);
+    end
     else if LSwitch = '-threads' then
       LThreadLists := LThreadLists + [LParam] // the allowed range depends on the other parameters
     else if LSwitch = '-runs' then
@@ -219,10 +222,14 @@ begin
   if Length(LRuns) = 1 then
     Result.Runs := LRuns[0];
 
-  if LIsZstdMeasured and (Length(Result.Levels) = 0) then
-    Result.Levels := [1, 3, 6, 9, 12, 15, 19, 22]
-  else if not LIsZstdMeasured then
-    Result.Levels := nil;
+  if not LIsZstdMeasured then
+    Result.Levels := nil
+  else
+  begin
+    CheckZstdDll;
+    if Length(Result.Levels) = 0 then
+      Result.Levels := [1, 3, 6, 9, 12, 15, 19, 22];
+  end;
 
   if LIsLZ4Measured and (Length(Result.LZ4Levels) = 0) then
     Result.LZ4Levels := [1, 3, 6, 9, 12];
@@ -242,21 +249,22 @@ begin
       Result.SevenZipLevels := [1, 3, 5, 7, 9];
   end;
 
-  // A libzstd.dll without multithreading doesn't limit the others
+  // The highest of those that are measured: a DLL without multithreading doesn't limit the others
   var LCpuThreads := TCpuInfo.Current.Threads;
-  var LMaxThreads := MaxZstdThreads;
-  var LAreThreadsUsedByOthers := not Result.SevenZipFileName.IsEmpty or (LIsLZ4Measured and (MaxLZ4Threads > 0));
-  if LAreThreadsUsedByOthers and (LMaxThreads < LCpuThreads) then
-    LMaxThreads := LCpuThreads;
+  var LMaxThreads := 0;
+  if LIsZstdMeasured then
+    LMaxThreads := MaxZstdThreads;
+  if LIsLZ4Measured then
+    LMaxThreads := Max(LMaxThreads, MaxLZ4Threads);
+  if not Result.SevenZipFileName.IsEmpty then
+    LMaxThreads := Max(LMaxThreads, LCpuThreads);
 
   for var LList in LThreadLists do
     AddNumbers(Result.Threads, LList, '-threads', 0, LMaxThreads);
 
   if Length(Result.Threads) = 0 then
   begin
-    var LMax := LCpuThreads;
-    if LMax > LMaxThreads then
-      LMax := LMaxThreads;
+    var LMax := Min(LCpuThreads, LMaxThreads);
 
     Result.Threads := [0];
     if LMax > DEFAULT_THREADS then
@@ -328,7 +336,6 @@ begin
     Exit;
   end;
 
-  CheckZstdDll;
   var LOptions := ReadOptions;
 
   LBenchmark := Default(TBenchmark);

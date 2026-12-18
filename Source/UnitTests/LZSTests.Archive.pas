@@ -105,6 +105,9 @@ type
     function CreateCompressor(ADefaultLevel: Integer): TCustomArchiveCompressor; override;
     function CreateDecompressor: TCustomArchiveDecompressor; override;
     function MaxLevel: Integer; override;
+  public
+    [Test]
+    procedure ThreadCount;
   end;
 
   TLZ4ArchiveTests = class(TCustomDllArchiveTests)
@@ -118,6 +121,9 @@ type
   end;
 
   TPlainArchiveTests = class(TCustomArchiveTests)
+  private
+    procedure AddBytes(const AContent: TBytes; const AName: string);
+    procedure ChangeHeader(AArchive: TMemoryStream; AHeader, AField: Integer; const AValue: TBytes);
   protected
     function CreateCompressor(ADefaultLevel: Integer): TCustomArchiveCompressor; override;
     function CreateDecompressor: TCustomArchiveDecompressor; override;
@@ -137,7 +143,13 @@ type
     [TestCase('sub/con.txt')]
     procedure UnsafeNameIsRefused(const AName: string);
     [Test]
+    procedure NamesInOldCharacterSet;
+    [Test]
+    procedure LongNameInOldCharacterSet;
+    [Test]
     procedure DamagedHeaderFails;
+    [Test]
+    procedure ImpossibleSizeFails;
   end;
 
 procedure RegisterArchiveTests;
@@ -650,6 +662,27 @@ begin
   Result := TZSTDCompressStream.MaxLevel;
 end;
 
+procedure TZSTDArchiveTests.ThreadCount;
+begin
+  var LCompressor := FCompressor as TZSTDArchiveCompressor;
+  MakeFile('a.txt', TextData(3000000));
+
+  // Too many is not an error: the archive must also work with a DLL that has no multi-threading
+  for var LThreads in TArray<Integer>.Create(0, 4, MaxInt) do
+  begin
+    LCompressor.ThreadCount := LThreads;
+    MakeArchive;
+    Assert.IsTrue(FDecompressor.ExtractArchive(ArchiveName, TargetFolder), FDecompressor.LastError);
+    CheckFile('a.txt', TextData(3000000));
+  end;
+
+  Assert.WillRaiseAny(
+    procedure
+    begin
+      LCompressor.ThreadCount := -1;
+    end);
+end;
+
 //**************************************************************************************************
 // TLZ4ArchiveTests
 //**************************************************************************************************
@@ -708,11 +741,46 @@ begin
   Result := 2 * 512; // a tar file ends with two empty blocks, and it's fine if only a part of them is missing
 end;
 
-procedure TPlainArchiveTests.UnsafeNameIsRefused(const AName: string);
 const
-  CHECKSUM_OFFSET = 148;
+  // Positions in a tar header
+  NAME_FIELD = 0;
+  PREFIX_FIELD = 345;
+  SIZE_FIELD = 124;
+  CHECKSUM_FIELD = 148;
+  TYPE_FIELD = 156;
+
   CHECKSUM_SIZE = 8;
-  HEADER_SIZE = 512;
+  BLOCK_SIZE = 512; // also the size of a header
+
+procedure TPlainArchiveTests.AddBytes(const AContent: TBytes; const AName: string);
+begin
+  var LContent := TBytesStream.Create(AContent);
+  try
+    Assert.IsTrue(FCompressor.AddStream(LContent, AName), FCompressor.LastError);
+  finally
+    LContent.Free;
+  end;
+end;
+
+// Writes AValue to the header at the position AHeader, and corrects its checksum
+procedure TPlainArchiveTests.ChangeHeader(AArchive: TMemoryStream; AHeader, AField: Integer; const AValue: TBytes);
+begin
+  var LHeader := PByte(AArchive.Memory) + AHeader;
+  Move(AValue[0], LHeader[AField], Length(AValue));
+
+  FillChar(LHeader[CHECKSUM_FIELD], CHECKSUM_SIZE, ' ');
+  var LSum := 0;
+  for var LIndex := 0 to BLOCK_SIZE - 1 do
+    Inc(LSum, LHeader[LIndex]);
+  for var LIndex := 5 downto 0 do // six octal digits
+  begin
+    LHeader[CHECKSUM_FIELD + LIndex] := Ord('0') + (LSum and 7);
+    LSum := LSum shr 3;
+  end;
+  LHeader[CHECKSUM_FIELD + 6] := 0;
+end;
+
+procedure TPlainArchiveTests.UnsafeNameIsRefused(const AName: string);
 begin
   // The compressor refuses these names, so make an archive with a good name and change the name in it
   var LArchive := TMemoryStream.Create;
@@ -727,20 +795,7 @@ begin
       LContent.Free;
     end;
 
-    var LHeader: PByte := LArchive.Memory;
-    var LName := TEncoding.ASCII.GetBytes(AName);
-    Move(LName[0], LHeader^, Length(LName));
-
-    FillChar(LHeader[CHECKSUM_OFFSET], CHECKSUM_SIZE, ' ');
-    var LSum := 0;
-    for var LIndex := 0 to HEADER_SIZE - 1 do
-      Inc(LSum, LHeader[LIndex]);
-    for var LIndex := 5 downto 0 do // six octal digits
-    begin
-      LHeader[CHECKSUM_OFFSET + LIndex] := Ord('0') + (LSum and 7);
-      LSum := LSum shr 3;
-    end;
-    LHeader[CHECKSUM_OFFSET + 6] := 0;
+    ChangeHeader(LArchive, 0, NAME_FIELD, TEncoding.ASCII.GetBytes(AName));
 
     LArchive.Position := 0;
     Assert.IsFalse(FDecompressor.ExtractArchive(LArchive, TargetFolder));
@@ -748,6 +803,59 @@ begin
     Assert.AreEqual(0, Length(TDirectory.GetFiles(FFolder, '*', TSearchOption.soAllDirectories)), 'no file may be written');
   finally
     LArchive.Free;
+  end;
+end;
+
+// Names that are not UTF-8 must stay different from each other: otherwise one file would overwrite the other
+procedure TPlainArchiveTests.NamesInOldCharacterSet;
+begin
+  var LArchive := TMemoryStream.Create;
+  try
+    Assert.IsTrue(FCompressor.CreateArchive(LArchive), FCompressor.LastError);
+    AddBytes(TextData(10), 'x.txt');
+    AddBytes(TextData(20), 'y.txt');
+    Assert.IsTrue(FCompressor.CloseArchive, FCompressor.LastError);
+
+    ChangeHeader(LArchive, 0, NAME_FIELD, [$E4]);
+    ChangeHeader(LArchive, 2 * BLOCK_SIZE, NAME_FIELD, [$F6]); // the first file has a header and one block of data
+    ChangeHeader(LArchive, 2 * BLOCK_SIZE, PREFIX_FIELD, [$E5]); // the folder
+
+    LArchive.Position := 0;
+    Assert.IsTrue(FDecompressor.ExtractArchive(LArchive, TargetFolder), FDecompressor.LastError);
+    CheckFile(#$00E4 + '.txt', TextData(10));
+    CheckFile(#$00E5 + '\' + #$00F6 + '.txt', TextData(20));
+  finally
+    LArchive.Free;
+  end;
+end;
+
+// GNU tar: the data of an extra entry of type L is the name of the next one
+procedure TPlainArchiveTests.LongNameInOldCharacterSet;
+begin
+  for var LIsUtf8 in [False, True] do
+  begin
+    var LName := TEncoding.ASCII.GetBytes(StringOfChar('a', 150));
+    if LIsUtf8 then
+      LName := LName + [$C3, $A4, 0]
+    else
+      LName := LName + [$E4, 0];
+
+    var LArchive := TMemoryStream.Create;
+    try
+      Assert.IsTrue(FCompressor.CreateArchive(LArchive), FCompressor.LastError);
+      AddBytes(LName, 'longname');
+      AddBytes(TextData(10), 'short');
+      Assert.IsTrue(FCompressor.CloseArchive, FCompressor.LastError);
+
+      ChangeHeader(LArchive, 0, TYPE_FIELD, [Ord('L')]);
+
+      LArchive.Position := 0;
+      Assert.IsTrue(FDecompressor.ExtractArchive(LArchive, TargetFolder), FDecompressor.LastError);
+      CheckFile(StringOfChar('a', 150) + #$00E4, TextData(10));
+      TDirectory.Delete(TargetFolder, True);
+    finally
+      LArchive.Free;
+    end;
   end;
 end;
 
@@ -766,6 +874,27 @@ begin
     Assert.AreNotEqual('', FDecompressor.LastError);
   finally
     LStream.Free;
+  end;
+end;
+
+// So big that the end of the file would be past the biggest Int64
+procedure TPlainArchiveTests.ImpossibleSizeFails;
+var
+  LEntries: TArray<TArchiveEntry>;
+begin
+  var LArchive := TMemoryStream.Create;
+  try
+    Assert.IsTrue(FCompressor.CreateArchive(LArchive), FCompressor.LastError);
+    AddBytes(nil, 'a.txt');
+    Assert.IsTrue(FCompressor.CloseArchive, FCompressor.LastError);
+
+    ChangeHeader(LArchive, 0, SIZE_FIELD, [$80, 0, 0, 0, $7F, $FF, $FF, $FF, $FF, $FF, $FF, 0]);
+
+    LArchive.Position := 0;
+    Assert.IsFalse(FDecompressor.ListArchive(LArchive, LEntries));
+    Assert.Contains(FDecompressor.LastError, 'damaged');
+  finally
+    LArchive.Free;
   end;
 end;
 

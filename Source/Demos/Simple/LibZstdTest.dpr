@@ -2,7 +2,7 @@
 
 uses
   Vcl.Forms,
-  LZSForm.Main in 'LZSForm.Main.pas' {Form48};
+  LZSForm.Main in 'LZSForm.Main.pas' {FormMain};
 
 {$R *.res}
 
@@ -15,6 +15,6 @@ uses
 begin
   Application.Initialize;
   Application.MainFormOnTaskbar := True;
-  Application.CreateForm(TForm48, Form48);
+  Application.CreateForm(TFormMain, FormMain);
   Application.Run;
 end.

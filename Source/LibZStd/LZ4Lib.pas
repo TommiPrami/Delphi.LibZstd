@@ -992,7 +992,7 @@ procedure LZ4FError(const AFunctionName: string; ACode: LZ4F_errorCode_t);
 begin
   case -ssize_t(ACode) of
     LZ4F_ERROR_allocation_failed:
-      raise EOutOfMemory.Create(GetExceptionMessage(AFunctionName, ssize_t(ACode)));
+      OutOfMemoryError; // not EOutOfMemory.Create: Delphi never frees those
   else
     raise ELZ4FException.Create(AFunctionName, ssize_t(ACode));
   end;

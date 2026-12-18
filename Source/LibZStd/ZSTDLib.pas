@@ -1049,9 +1049,8 @@ end;
 procedure ZSTDError(const AFunctionName: string; ACode: size_t);
 begin
   case -ssize_t(ACode) of
-    ZSTD_error_frameParameter_windowTooLarge,
     ZSTD_error_memory_allocation:
-      raise EOutOfMemory.Create(GetExceptionMessage(AFunctionName, ssize_t(ACode)));
+      OutOfMemoryError; // not EOutOfMemory.Create: Delphi never frees those
   else
     raise EZSTDException.Create(AFunctionName, ssize_t(ACode));
   end;

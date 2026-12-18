@@ -6,7 +6,7 @@ Delphi bindings for [Zstandard (zstd)](https://github.com/meta/zstd), the fast c
 - `ZSTD.pas`: stream classes and simple functions for streams and [data in memory](#data-in-memory)
 - `ArchiveBase.pas`: common base classes for [archives with several files](#archives-with-several-files)
 - `LZ4Lib.pas` and `LZ4.pas`: the same for [LZ4](https://github.com/lz4/lz4), using `liblz4.dll`
-- `MemoryBase.pas`: small helper unit that `ZSTD.pas` and `LZ4.pas` need
+- `CompressionBase.pas`: what `ZSTD.pas` and `LZ4.pas` have in common
 
 Currently tested with zstd 1.6.0 and Delphi 13, on Win32 and Win64.
 

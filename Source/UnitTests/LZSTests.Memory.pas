@@ -547,9 +547,18 @@ begin
 end;
 
 procedure TZSTDMemoryTests.SizeIsStored;
+const
+  DATA_SIZE = 12345;
+var
+  LCompressed: TBytes;
+  LOptions: TZSTDCompressOptions;
 begin
-  var LCompressed := Compressed(TextData(12345));
-  Assert.AreEqual(Int64(12345), ZSTD_getFrameContentSize(Pointer(LCompressed), Length(LCompressed)));
+  LCompressed := Compressed(TextData(DATA_SIZE));
+  Assert.AreEqual(Int64(DATA_SIZE), ZSTD_getFrameContentSize(Pointer(LCompressed), Length(LCompressed)), 'level');
+
+  LOptions.Init;
+  Assert.IsTrue(ZSTDCompressMemory(Pointer(TextData(DATA_SIZE)), DATA_SIZE, LCompressed, LOptions), ZSTDLastError);
+  Assert.AreEqual(Int64(DATA_SIZE), ZSTD_getFrameContentSize(Pointer(LCompressed), Length(LCompressed)), 'options');
 end;
 
 procedure TZSTDMemoryTests.WorkerThreads;

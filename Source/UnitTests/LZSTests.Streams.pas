@@ -13,10 +13,11 @@ type
   protected
     function Compress(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
       const AIsCancelled: TFunc<Boolean> = nil): Boolean; virtual; abstract;
-    function Decompress(ASource, ADest: TStream; const AIsCancelled: TFunc<Boolean> = nil): Boolean; virtual; abstract;
+    function Decompress(ASource, ADest: TStream; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload; virtual; abstract;
+    function Decompress(ASource, ADest: TStream; ACount: Int64): Boolean; overload; virtual; abstract;
     function LastError: string; virtual; abstract;
     function MaxLevel: Integer; virtual; abstract;
-    function CreateCompressStream(ADest: TStream): TStream; virtual; abstract;
+    function CreateCompressStream(ADest: TStream; ALevel: Integer = 3): TStream; virtual; abstract;
     function CreateDecompressStream(ASource: TStream): TStream; virtual; abstract;
 
     function Compressed(const AData: TBytes; ALevel: Integer): TBytes;
@@ -40,6 +41,12 @@ type
     [Test]
     procedure CountLimitsSource;
     [Test]
+    procedure NegativeCountFails;
+    [Test]
+    procedure EmptyDataMakesFrame;
+    [Test]
+    procedure ReadErrorFails;
+    [Test]
     procedure FramesAfterEachOther;
     [Test]
     procedure CutDataFails;
@@ -55,6 +62,14 @@ type
     procedure WriteInSmallPieces;
     [Test]
     procedure ReadInSmallPieces;
+    [Test]
+    procedure ShortReadIsNotRepeated;
+    [Test]
+    procedure SeekSkipsData;
+    [Test]
+    procedure StreamClassHasSameLevels;
+    [Test]
+    procedure StreamClassRefusesInvalidLevel;
   end;
 
   TZSTDStreamTests = class(TCustomStreamTests)
@@ -62,15 +77,20 @@ type
     function Compress(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
       const AIsCancelled: TFunc<Boolean> = nil): Boolean; override;
     function Decompress(ASource, ADest: TStream; const AIsCancelled: TFunc<Boolean> = nil): Boolean; override;
+    function Decompress(ASource, ADest: TStream; ACount: Int64): Boolean; override;
     function LastError: string; override;
     function MaxLevel: Integer; override;
-    function CreateCompressStream(ADest: TStream): TStream; override;
+    function CreateCompressStream(ADest: TStream; ALevel: Integer = 3): TStream; override;
     function CreateDecompressStream(ASource: TStream): TStream; override;
   public
     [Test]
     procedure WorkerThreads;
     [Test]
     procedure ChecksumFindsDamage;
+    [Test]
+    procedure InvalidOptionsFail;
+    [Test]
+    procedure DecompressOptions;
   end;
 
   TLZ4StreamTests = class(TCustomStreamTests)
@@ -78,9 +98,10 @@ type
     function Compress(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
       const AIsCancelled: TFunc<Boolean> = nil): Boolean; override;
     function Decompress(ASource, ADest: TStream; const AIsCancelled: TFunc<Boolean> = nil): Boolean; override;
+    function Decompress(ASource, ADest: TStream; ACount: Int64): Boolean; override;
     function LastError: string; override;
     function MaxLevel: Integer; override;
-    function CreateCompressStream(ADest: TStream): TStream; override;
+    function CreateCompressStream(ADest: TStream; ALevel: Integer = 3): TStream; override;
     function CreateDecompressStream(ASource: TStream): TStream; override;
   public
     [Test]
@@ -89,6 +110,8 @@ type
     procedure CancelWorkerThreads;
     [Test]
     procedure ChecksumFindsDamage;
+    [Test]
+    procedure InvalidOptionsFail;
   end;
 
 procedure RegisterStreamTests;
@@ -96,13 +119,34 @@ procedure RegisterStreamTests;
 implementation
 
 uses
-  LZSTests.Common, ZSTD, LZ4;
+  Winapi.Windows, System.IOUtils, LZSTests.Common, ZSTD, LZ4;
 
 procedure RegisterStreamTests;
 begin
   TDUnitX.RegisterTestFixture(TZSTDStreamTests);
   if IsLZ4Available then
     TDUnitX.RegisterTestFixture(TLZ4StreamTests);
+end;
+
+//**************************************************************************************************
+// TShortReadStream
+//**************************************************************************************************
+
+type
+  // The first read gives only one byte, like a network connection could do
+  TShortReadStream = class(TBytesStream)
+  private
+    FReadCount: Integer;
+  public
+    function Read(var Buffer; Count: Longint): Longint; override;
+  end;
+
+function TShortReadStream.Read(var Buffer; Count: Longint): Longint;
+begin
+  Inc(FReadCount);
+  if (FReadCount = 1) and (Count > 1) then
+    Count := 1;
+  Result := inherited Read(Buffer, Count);
 end;
 
 //**************************************************************************************************
@@ -198,6 +242,88 @@ begin
   finally
     LDest.Free;
     LSource.Free;
+  end;
+end;
+
+procedure TCustomStreamTests.NegativeCountFails;
+begin
+  var LSource := TBytesStream.Create(TextData(1000));
+  var LDest := TBytesStream.Create;
+  try
+    Assert.IsFalse(Compress(LSource, LDest, 3, -1), 'compress');
+    Assert.Contains(LastError, '-1');
+    Assert.IsFalse(Decompress(LSource, LDest, -1), 'decompress');
+    Assert.Contains(LastError, '-1');
+    Assert.AreEqual(Int64(0), LDest.Size, 'nothing must be written');
+  finally
+    LDest.Free;
+    LSource.Free;
+  end;
+end;
+
+// Other programs don't accept an empty file as compressed data
+procedure TCustomStreamTests.EmptyDataMakesFrame;
+begin
+  var LCompressed := Compressed(nil, 3);
+  Assert.IsTrue(Length(LCompressed) > 0, 'function');
+  CheckDecompress(nil, LCompressed, 'frame');
+  for var LSize := 1 to Length(LCompressed) - 1 do
+    CheckDecompressFails(Copy(LCompressed, 0, LSize), Format('cut to %d bytes', [LSize]));
+
+  var LDest := TBytesStream.Create;
+  try
+    CreateCompressStream(LDest).Free;
+    Assert.AreEqual(Int64(Length(LCompressed)), LDest.Size, 'stream class');
+  finally
+    LDest.Free;
+  end;
+
+  CheckDecompress(nil, nil, 'no data at all'); // older versions of this library made these
+end;
+
+// Delphi's file streams return 0 bytes when reading fails, which looks the same as the end of the file
+procedure TCustomStreamTests.ReadErrorFails;
+const
+  DATA_SIZE = 300000;
+
+  procedure CheckFails(ASource: TStream; AIsCompress: Boolean; const AMessage: string);
+  begin
+    var LDest := TBytesStream.Create;
+    try
+      if AIsCompress then
+        Assert.IsFalse(Compress(ASource, LDest, 3), AMessage)
+      else
+        Assert.IsFalse(Decompress(ASource, LDest), AMessage);
+      Assert.Contains(LastError, SysErrorMessage(ERROR_LOCK_VIOLATION), AMessage);
+    finally
+      LDest.Free;
+      ASource.Free;
+    end;
+  end;
+
+begin
+  var LFileName := TPath.GetTempFileName;
+  try
+    TFile.WriteAllBytes(LFileName, Compressed(NoiseData(DATA_SIZE), 3));
+
+    // A locked part of the file can't be read. When it starts from 0, there isn't even the beginning of a frame.
+    for var LLockStart in TArray<Integer>.Create(0, DATA_SIZE div 2) do
+    begin
+      var LLocker := TFileStream.Create(LFileName, fmOpenReadWrite or fmShareDenyNone);
+      try
+        Assert.IsTrue(LockFile(LLocker.Handle, LLockStart, 0, DATA_SIZE, 0), 'LockFile');
+
+        for var LIsCompress in [False, True] do
+        begin
+          CheckFails(TFileStream.Create(LFileName, fmOpenRead or fmShareDenyNone), LIsCompress, 'TFileStream');
+          CheckFails(TBufferedFileStream.Create(LFileName, fmOpenRead or fmShareDenyNone), LIsCompress, 'TBufferedFileStream');
+        end;
+      finally
+        LLocker.Free;
+      end;
+    end;
+  finally
+    TFile.Delete(LFileName);
   end;
 end;
 
@@ -311,6 +437,81 @@ begin
   end;
 end;
 
+procedure TCustomStreamTests.ShortReadIsNotRepeated;
+begin
+  var LData := NoiseData(1000000);
+  var LSource := TShortReadStream.Create(Compressed(LData, 3));
+  var LDest := TBytesStream.Create;
+  try
+    Assert.IsTrue(Decompress(LSource, LDest), LastError);
+    Assert.AreEqual(Int64(Length(LData)), LDest.Size);
+    Assert.IsTrue(CompareMem(Pointer(LData), LDest.Memory, LDest.Size));
+    Assert.IsTrue(LSource.FReadCount < 100, Format('%d reads', [LSource.FReadCount]));
+  finally
+    LDest.Free;
+    LSource.Free;
+  end;
+end;
+
+procedure TCustomStreamTests.SeekSkipsData;
+const
+  SKIP_COUNT = 123456;
+var
+  LBytes: array[0..9] of Byte;
+begin
+  var LData := NoiseData(200000);
+  var LSource := TBytesStream.Create(Compressed(LData, 3));
+  var LStream := CreateDecompressStream(LSource);
+  try
+    LStream.ReadBuffer(LBytes, 1);
+    Assert.AreEqual(Int64(1 + SKIP_COUNT), LStream.Seek(SKIP_COUNT, soCurrent));
+    LStream.ReadBuffer(LBytes, SizeOf(LBytes));
+    Assert.IsTrue(CompareMem(@LData[1 + SKIP_COUNT], @LBytes, SizeOf(LBytes)));
+    Assert.AreEqual(Int64(1 + SKIP_COUNT + SizeOf(LBytes)), LStream.Position);
+    Assert.AreEqual(Int64(Length(LData)), LStream.Seek(Length(LData), soCurrent), 'stops at the end');
+  finally
+    LStream.Free;
+    LSource.Free;
+  end;
+end;
+
+procedure TCustomStreamTests.StreamClassHasSameLevels;
+begin
+  var LData := TextData(50000);
+  for var LLevel in TArray<Integer>.Create(-5, 0, 1, MaxLevel) do
+  begin
+    var LExpected := Compressed(LData, LLevel);
+    var LDest := TBytesStream.Create;
+    try
+      var LStream := CreateCompressStream(LDest, LLevel);
+      try
+        LStream.WriteBuffer(LData[0], Length(LData));
+      finally
+        LStream.Free;
+      end;
+      Assert.AreEqual(Int64(Length(LExpected)), LDest.Size, Format('level %d', [LLevel]));
+      Assert.IsTrue(CompareMem(Pointer(LExpected), LDest.Memory, LDest.Size), Format('level %d', [LLevel]));
+    finally
+      LDest.Free;
+    end;
+  end;
+end;
+
+procedure TCustomStreamTests.StreamClassRefusesInvalidLevel;
+begin
+  var LDest := TBytesStream.Create;
+  try
+    Assert.WillRaiseAny(
+      procedure
+      begin
+        CreateCompressStream(LDest, MaxLevel + 1).Free;
+      end);
+    Assert.AreEqual(Int64(0), LDest.Size, 'nothing must be written');
+  finally
+    LDest.Free;
+  end;
+end;
+
 //**************************************************************************************************
 // TZSTDStreamTests
 //**************************************************************************************************
@@ -326,6 +527,11 @@ begin
   Result := ZSTDDecompressStream(ASource, ADest, 0, AIsCancelled);
 end;
 
+function TZSTDStreamTests.Decompress(ASource, ADest: TStream; ACount: Int64): Boolean;
+begin
+  Result := ZSTDDecompressStream(ASource, ADest, ACount);
+end;
+
 function TZSTDStreamTests.LastError: string;
 begin
   Result := ZSTDLastError;
@@ -336,9 +542,9 @@ begin
   Result := TZSTDCompressStream.MaxLevel;
 end;
 
-function TZSTDStreamTests.CreateCompressStream(ADest: TStream): TStream;
+function TZSTDStreamTests.CreateCompressStream(ADest: TStream; ALevel: Integer): TStream;
 begin
-  Result := TZSTDCompressStream.Create(ADest, 3);
+  Result := TZSTDCompressStream.Create(ADest, ALevel);
 end;
 
 function TZSTDStreamTests.CreateDecompressStream(ASource: TStream): TStream;
@@ -352,18 +558,21 @@ const
 var
   LOptions: TZSTDCompressOptions;
 begin
-  LOptions.Init;
-  var LIsSupported := LOptions.WorkersMax > 0; // depends on how the DLL was built
-
   var LData := TextData(5000000);
   var LSource := TBytesStream.Create(LData);
   var LDest := TBytesStream.Create;
   try
-    Assert.AreEqual(LIsSupported, ZSTDCompressStream(LSource, LDest, 3, THREAD_COUNT), ZSTDLastError);
-    if LIsSupported then
-      CheckDecompress(LData, Copy(LDest.Bytes, 0, LDest.Size), 'threads')
-    else
-      Assert.Contains(ZSTDLastError, 'multi-threading');
+    // Runs single-threaded if the DLL has no multi-threading
+    Assert.IsTrue(ZSTDCompressStream(LSource, LDest, 3, THREAD_COUNT), ZSTDLastError);
+    CheckDecompress(LData, Copy(LDest.Bytes, 0, LDest.Size), 'threads');
+
+    Assert.IsFalse(ZSTDCompressStream(LSource, LDest, 3, -1), 'negative');
+    Assert.Contains(ZSTDLastError, 'Workers');
+
+    LOptions.Init;
+    LOptions.Workers := LOptions.WorkersMax + 1;
+    Assert.IsFalse(ZSTDCompressStream(LSource, LDest, LOptions), 'too many');
+    Assert.Contains(ZSTDLastError, 'Workers');
   finally
     LDest.Free;
     LSource.Free;
@@ -390,6 +599,66 @@ begin
   end;
 end;
 
+procedure TZSTDStreamTests.InvalidOptionsFail;
+var
+  LOptions: TZSTDCompressOptions;
+begin
+  var LSource := TBytesStream.Create(TextData(100));
+  var LDest := TBytesStream.Create;
+  try
+    LOptions.Init;
+    LOptions.CompressionLevel := MaxLevel + 1;
+    Assert.IsFalse(ZSTDCompressStream(LSource, LDest, LOptions));
+    Assert.Contains(ZSTDLastError, 'CompressionLevel');
+
+    LOptions.Init;
+    LOptions.WindowLog := LOptions.WindowLogMax + 1;
+    Assert.IsFalse(ZSTDCompressStream(LSource, LDest, LOptions));
+    Assert.Contains(ZSTDLastError, 'WindowLog');
+
+    Assert.AreEqual(Int64(0), LDest.Size, 'nothing must be written');
+  finally
+    LDest.Free;
+    LSource.Free;
+  end;
+end;
+
+procedure TZSTDStreamTests.DecompressOptions;
+const
+  WINDOW_LOG = 20;
+var
+  LCompressOptions: TZSTDCompressOptions;
+  LOptions: TZSTDDecompressOptions;
+begin
+  var LSource := TBytesStream.Create(TextData(3000000));
+  var LCompressed := TBytesStream.Create;
+  var LDest := TBytesStream.Create;
+  try
+    LCompressOptions.Init;
+    LCompressOptions.WindowLog := WINDOW_LOG;
+    Assert.IsTrue(ZSTDCompressStream(LSource, LCompressed, LCompressOptions), ZSTDLastError);
+
+    LOptions.Init;
+    LOptions.WindowLog := WINDOW_LOG;
+    LCompressed.Position := 0;
+    Assert.IsTrue(ZSTDDecompressStream(LCompressed, LDest, LOptions), ZSTDLastError);
+    Assert.AreEqual(LSource.Size, LDest.Size);
+
+    LOptions.WindowLog := WINDOW_LOG - 1;
+    LCompressed.Position := 0;
+    Assert.IsFalse(ZSTDDecompressStream(LCompressed, LDest, LOptions), 'needs more memory than allowed');
+
+    LOptions.WindowLog := LOptions.WindowLogMax + 1;
+    LCompressed.Position := 0;
+    Assert.IsFalse(ZSTDDecompressStream(LCompressed, LDest, LOptions), 'invalid');
+    Assert.Contains(ZSTDLastError, 'Incorrect parameter WindowLog');
+  finally
+    LDest.Free;
+    LCompressed.Free;
+    LSource.Free;
+  end;
+end;
+
 //**************************************************************************************************
 // TLZ4StreamTests
 //**************************************************************************************************
@@ -405,6 +674,11 @@ begin
   Result := LZ4DecompressStream(ASource, ADest, 0, AIsCancelled);
 end;
 
+function TLZ4StreamTests.Decompress(ASource, ADest: TStream; ACount: Int64): Boolean;
+begin
+  Result := LZ4DecompressStream(ASource, ADest, ACount);
+end;
+
 function TLZ4StreamTests.LastError: string;
 begin
   Result := LZ4LastError;
@@ -415,9 +689,9 @@ begin
   Result := TLZ4CompressStream.MaxLevel;
 end;
 
-function TLZ4StreamTests.CreateCompressStream(ADest: TStream): TStream;
+function TLZ4StreamTests.CreateCompressStream(ADest: TStream; ALevel: Integer): TStream;
 begin
-  Result := TLZ4CompressStream.Create(ADest, 3);
+  Result := TLZ4CompressStream.Create(ADest, ALevel);
 end;
 
 function TLZ4StreamTests.CreateDecompressStream(ASource: TStream): TStream;
@@ -502,6 +776,28 @@ begin
   var LCompressed := Compressed(NoiseData(1000), 3); // checksums are on by default
   LCompressed[500] := LCompressed[500] xor 1;
   CheckDecompressFails(LCompressed, 'damaged');
+end;
+
+procedure TLZ4StreamTests.InvalidOptionsFail;
+var
+  LOptions: TLZ4CompressOptions;
+begin
+  var LDest := TBytesStream.Create;
+  try
+    for var LWorkers in TArray<Integer>.Create(-1, LOptions.WorkersMax + 1) do
+    begin
+      LOptions.Init;
+      LOptions.Workers := LWorkers;
+      Assert.WillRaiseAny(
+        procedure
+        begin
+          TLZ4CompressStream.Create(LDest, LOptions).Free;
+        end, Format('%d workers', [LWorkers]));
+    end;
+    Assert.AreEqual(Int64(0), LDest.Size, 'nothing must be written');
+  finally
+    LDest.Free;
+  end;
 end;
 
 end.

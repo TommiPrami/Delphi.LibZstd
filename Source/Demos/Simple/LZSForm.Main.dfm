@@ -1,4 +1,4 @@
-object Form48: TForm48
+object FormMain: TFormMain
   Left = 0
   Top = 0
   Caption = 'Delphi.LibZstd - simple demo'

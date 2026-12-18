@@ -12,7 +12,7 @@ type
     Threads: Integer;
   end;
 
-  TForm48 = class(TForm)
+  TFormMain = class(TForm)
     ButtonBenchmark: TButton;
     ButtonCancel: TButton;
     ButtonCompress: TButton;
@@ -47,7 +47,7 @@ type
   end;
 
 var
-  Form48: TForm48;
+  FormMain: TFormMain;
 
 implementation
 
@@ -166,7 +166,7 @@ begin
   end;
 end;
 
-procedure TForm48.ButtonCompressClick(Sender: TObject);
+procedure TFormMain.ButtonCompressClick(Sender: TObject);
 var
   LJobs: TArray<TCompressJob>;
 begin
@@ -178,7 +178,7 @@ end;
 
 // Every compression level (1..22) for every thread count the DLL supports
 // (only 0 with the official libzstd.dll). The trackbars follow along so the UI shows what is running.
-procedure TForm48.ButtonBenchmarkClick(Sender: TObject);
+procedure TFormMain.ButtonBenchmarkClick(Sender: TObject);
 var
   LJobs: TArray<TCompressJob>;
 begin
@@ -193,7 +193,7 @@ begin
   StartJobs(LJobs, True);
 end;
 
-procedure TForm48.ButtonCancelClick(Sender: TObject);
+procedure TFormMain.ButtonCancelClick(Sender: TObject);
 begin
   if IsWorking and not FCancelRequested then
   begin
@@ -203,14 +203,14 @@ begin
   end;
 end;
 
-function TForm48.IsWorking: Boolean;
+function TFormMain.IsWorking: Boolean;
 begin
   Result := Assigned(FTask);
 end;
 
 // Runs the jobs one after another in a background task. The UI stays responsive;
 // log lines and trackbar updates are sent back to the main thread with TThread.Queue.
-procedure TForm48.StartJobs(const AJobs: TArray<TCompressJob>; AIsBenchmark: Boolean);
+procedure TFormMain.StartJobs(const AJobs: TArray<TCompressJob>; AIsBenchmark: Boolean);
 begin
   if IsWorking or (Length(AJobs) = 0) then
     Exit;
@@ -308,7 +308,7 @@ begin
     end);
 end;
 
-procedure TForm48.QueueLog(const AText: string);
+procedure TFormMain.QueueLog(const AText: string);
 begin
   // Separate method so the anonymous procedure captures this call's AText, not a shared loop variable
   TThread.Queue(nil,
@@ -318,7 +318,7 @@ begin
     end);
 end;
 
-procedure TForm48.QueueShowJob(ALevel, AThreads: Integer);
+procedure TFormMain.QueueShowJob(ALevel, AThreads: Integer);
 begin
   TThread.Queue(nil,
     procedure
@@ -328,7 +328,7 @@ begin
     end);
 end;
 
-procedure TForm48.FinishJobs(const ASummary: string);
+procedure TFormMain.FinishJobs(const ASummary: string);
 begin
   FTask := nil;
   SetWorkingUI(False);
@@ -344,7 +344,7 @@ begin
     Close;
 end;
 
-procedure TForm48.SetWorkingUI(AWorking: Boolean);
+procedure TFormMain.SetWorkingUI(AWorking: Boolean);
 begin
   if AWorking then
   begin
@@ -368,7 +368,7 @@ begin
   TrackBarThreadCount.Enabled := (not AWorking) and FSavedThreadsEnabled;
 end;
 
-procedure TForm48.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+procedure TFormMain.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
   // The task still posts results to this form: cancel first, close when it has finished
   CanClose := not IsWorking;
@@ -381,7 +381,7 @@ begin
   end;
 end;
 
-procedure TForm48.FormCreate(Sender: TObject);
+procedure TFormMain.FormCreate(Sender: TObject);
 var
   LOptions: TZSTDCompressOptions;
   LWorkersMax: Integer;
@@ -439,12 +439,12 @@ begin
   MemoLog.Lines.Add('');
 end;
 
-procedure TForm48.TrackBarCompressionLevelChange(Sender: TObject);
+procedure TFormMain.TrackBarCompressionLevelChange(Sender: TObject);
 begin
   LabelCompressionLevel.Caption := 'Compression level: ' + TrackBarCompressionLevel.Position.ToString
 end;
 
-procedure TForm48.TrackBarThreadCountChange(Sender: TObject);
+procedure TFormMain.TrackBarThreadCountChange(Sender: TObject);
 begin
   if TrackBarThreadCount.Position = 0 then
     LabelThreadCount.Caption := 'Worker threads: 0 (single-threaded)'

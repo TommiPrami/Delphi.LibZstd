@@ -16,21 +16,12 @@ unit ArchiveBase;
 interface
 
 uses
-  Windows, Classes, SysUtils, Generics.Collections;
+  Windows, Classes, SysUtils, Generics.Collections, CompressionBase;
 
 type
   EArchiveError = class(Exception);
 
-  // Common base of the compression streams
-  TCustomCompressStream = class(TStream)
-  protected
-    FFinished: Boolean; // finished, failed or abandoned: Destroy must not write to the destination
-  public
-    procedure Finish; virtual; abstract; // Writes the end of the compressed data. Destroy does it too if this wasn't called,
-                                         // but an error raised in Destroy leaks the object, so call this first.
-                                         // Nothing can be written after it.
-    procedure Abandon; // Cancelled or failed: Destroy writes nothing more
-  end;
+  TCustomCompressStream = CompressionBase.TCustomCompressStream; // for other formats: they need only this unit
 
   TArchiveEntryKind = (aekFile, aekFolder, aekOther); // aekOther = links, devices...: listed, but never extracted
 
@@ -161,7 +152,6 @@ uses
   DateUtils, Generics.Defaults;
 
 const
-  CopyBufferSize = 65536;
   TarBlockSize = 512;
   MaxOctalSize = $1FFFFFFFF;        // 11 octal digits, 8 GB
   MaxExtraHeaderSize = 1024 * 1024; // long names and such; a bigger one is surely damaged
@@ -338,6 +328,20 @@ begin
     end;
 end;
 
+// Names should be UTF-8, but old programs used the character set of the computer. Windows-1252 is the most common one,
+// and there every byte is a character, so that different names always stay different.
+function DecodeName(AName: RawByteString): string;
+const
+  Windows1252 = 1252;
+begin
+  if AName = '' then Exit('');
+  if MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, PAnsiChar(AName), Length(AName), nil, 0) > 0 then
+    SetCodePage(AName, CP_UTF8, False)
+  else
+    SetCodePage(AName, Windows1252, False);
+  Result := string(AName);
+end;
+
 function GetNumber(const AField: array of AnsiChar): Int64;
 var
   I: Integer;
@@ -428,18 +432,9 @@ begin
       Equal := Pos(UTF8String('='), Item);
       if Equal = 0 then
         raise EArchiveError.CreateRes(@SNotTar);
-      AValues.AddOrSetValue(string(Copy(Item, 1, Equal - 1)), string(Copy(Item, Equal + 1, MaxInt)));
+      AValues.AddOrSetValue(string(Copy(Item, 1, Equal - 1)), DecodeName(Copy(Item, Equal + 1, MaxInt)));
       Inc(Start, Size);
     end;
-end;
-
-//**************************************************************************************************
-// TCustomCompressStream
-//**************************************************************************************************
-
-procedure TCustomCompressStream.Abandon;
-begin
-  FFinished := True;
 end;
 
 //**************************************************************************************************
@@ -882,7 +877,7 @@ procedure TCustomArchiveDecompressor.ReadArchive(ASource: TStream; const AHandle
 var
   Data: TStream;
   Header: TTarHeader;
-  LongName: UTF8String;
+  LongName: RawByteString;
   Pax: TDictionary<string, string>;
 
   function ReadHeader: Boolean;
@@ -920,21 +915,20 @@ var
     Result.Size := GetNumber(Header.Size);
     UnixTime := GetNumber(Header.ModifiedTime);
     if LongName <> '' then
-      Result.Name := string(LongName)
+      Result.Name := DecodeName(LongName)
     else
-      begin
-        Result.Name := UTF8ToString(GetText(Header.Name));
-        if (GetText(Header.Magic) = 'ustar') and (Header.Prefix[0] <> #0) then // GNU tar has 'ustar ' and no prefix
-          Result.Name := UTF8ToString(GetText(Header.Prefix)) + '/' + Result.Name;
-      end;
+    if (GetText(Header.Magic) = 'ustar') and (Header.Prefix[0] <> #0) then // GNU tar has 'ustar ' and no prefix
+      Result.Name := DecodeName(GetText(Header.Prefix) + '/' + GetText(Header.Name))
+    else
+      Result.Name := DecodeName(GetText(Header.Name));
 
     if Pax.TryGetValue('path', Value) then
       Result.Name := Value;
     if Pax.TryGetValue('size', Value) then
-      Result.Size := StrToInt64(Value);
+      Result.Size := StrToInt64Def(Value, -1);
     if Pax.TryGetValue('mtime', Value) then
       UnixTime := StrToInt64Def(Value.Split(['.'])[0], 0);
-    if Result.Size < 0 then
+    if (Result.Size < 0) or (Result.Size > High(Int64) - Data.Position - TarBlockSize) then // no overflow when skipping it
       raise EArchiveError.CreateRes(@SNotTar);
     Result.ModifiedUtc := UnixToDateTime(LimitUnixTime(UnixTime), True);
 
@@ -971,7 +965,7 @@ begin
           TypePax:
             ReadPaxRecords(ReadText(GetNumber(Header.Size)), Pax);
           TypeLongName:
-            LongName := UTF8String(PAnsiChar(ReadText(GetNumber(Header.Size)))); // ends with #0
+            LongName := RawByteString(PAnsiChar(ReadText(GetNumber(Header.Size)))); // ends with #0
           TypeGlobalPax, TypeLongLink:
             ReadText(GetNumber(Header.Size));
         else
