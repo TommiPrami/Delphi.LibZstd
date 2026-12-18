@@ -198,7 +198,24 @@ The level numbers of zstd (1-22), LZ4 (1-12) and 7-Zip (1-9) are different scale
 - **Memory:** the most RAM the whole program used. For zstd and LZ4 that is a demo program of this repository, including its 64 MB of file buffers. For 7-Zip it is `7z.exe`.
 - **zstd level 22** is no faster with 28 threads than with 8: zstd splits the data into 512 MB pieces at this level, so this file keeps only 6 threads busy. It also reserves much more memory than it uses: 14 GB with 8 threads and 24 GB with 28.
 
-zstd was measured with the compression code of the simple demo, built for Win64 with Delphi 13, and a multithreaded zstd 1.6.0 DLL from the [build scripts](libzstd-dll/BuildScripts/README.md). LZ4 is version 1.11.1, its DLL built from the official sources with multithreading. 7-Zip is version 26.06 (x64). Both were measured later on the same PC with the benchmark program below. Only compression was measured, not decompression speed. The PC has an Intel Core i7-14700 (20 cores, 28 threads), 64 GB of RAM and an NVMe SSD. Times vary between runs, even by 30-40 %, so small differences mean nothing.
+zstd was measured with the compression code of the simple demo, built for Win64 with Delphi 13, and a multithreaded zstd 1.6.0 DLL from the [build scripts](libzstd-dll/BuildScripts/README.md). LZ4 is version 1.11.1, its DLL built from the official sources with multithreading. 7-Zip is version 26.06 (x64). Both were measured later on the same PC with the benchmark program below. The table has only compression, decompression speed is in the next section. The PC has an Intel Core i7-14700 (20 cores, 28 threads), 64 GB of RAM and an NVMe SSD. Times vary between runs, even by 30-40 %, so small differences mean nothing.
+
+### Win32 and Win64
+
+The same file and computer, single-threaded. Higher is better:
+
+| Algorithm | Level | Compress MB/s, Win32 | Compress MB/s, Win64 | Win64 is faster | Decompress MB/s, Win32 | Decompress MB/s, Win64 | Win64 is faster |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| zstd | 1 | 704 | 985 | 40 % | 1768 | 2404 | 36 % |
+| zstd | 3 | 333 | 473 | 42 % | 1485 | 2015 | 36 % |
+| zstd | 9 | 104 | 127 | 22 % | 1251 | 1688 | 35 % |
+| LZ4 | 1 | 761 | 1201 | 58 % | 2651 | 2728 | no real difference |
+| LZ4 | 3 | 125 | 136 | 9 % | 1975 | 2008 | no real difference |
+
+- **How it was measured:** the average of the best 5 of 10 runs, Win32 and Win64 alternately. Reading and writing files is not included, so the numbers are higher than in the table above.
+- **Compressed files** are the same from both, except LZ4 level 1: it searches differently in Win32, and makes a smaller file (ratio 2.26, Win64 2.11).
+- **Why Win64 is faster:** mostly because zstd and LZ4 handle 8 bytes at a time in 64-bit code. zstd also has special code for the BMI2 instructions of newer CPUs. It makes decompression 15 % faster in Win64, but compression only 2-4 %. The DLL checks the CPU and uses it automatically.
+- **Building the DLLs for AVX2** (`-march=x86-64-v3`) is not worth it: zstd compressed 3 % faster in Win64 and no faster in Win32, and LZ4 became clearly slower in both.
 
 ### Run it yourself
 
