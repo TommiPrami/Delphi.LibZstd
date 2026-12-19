@@ -316,28 +316,27 @@ The compressed file is also written beside the exe while measuring, so that disk
 
 ## Compatibility
 
-The goal is to support Delphi 11 and later, and to keep up with new versions. Older versions are not a goal: full Unicode support is required, and most likely the Parallel Programming Library (PPL) too. Pull requests are welcome.
+The goal is to support Delphi 11 and later, and to keep up with new versions. Older versions are not a goal: full Unicode support is required, and most likely the Parallel Programming Library (PPL) too. It is tested only with Delphi 13. If you have Delphi 11 or 12, you can test it with them, and pull requests are welcome if something needs fixing.
 
 ## To do
 
+**Support for Win64 ARM and macOS is gladly accepted** if someone provides a pull request for it. They have to wait otherwise, because there is no hardware to test them with.
+
 **DLL build scripts**
 - [x] Win32 and Win64, with multithreading
-- [ ] Win64 ARM (see the note below)
+- [ ] Win64 ARM (pull requests welcome)
 
 **Library**
 - [x] Support more of zstd's features
 - [x] Archives with multiple files
   - [x] Different compression level per file type
-- [ ] Test with Delphi 11 and 12
 
 **Lazarus / Free Pascal** (lower priority)
 - [x] Win32
 - [x] Win64
 - [x] Linux
 - [x] Demos
-- [ ] macOS (see the note below)
-
-**macOS and Win64 ARM** have to wait, because there is no hardware to test them with. If you have it and are interested, pull requests are welcome.
+- [ ] macOS (pull requests welcome)
 
 ## License and credits
 
