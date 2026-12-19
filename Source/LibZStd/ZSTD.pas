@@ -1,9 +1,11 @@
 unit ZSTD;
 
+{$I CompressionPlatform.inc}
+
 interface
 
 uses
-  Windows, Classes, SysUtils, ZSTDLib, CompressionBase, ArchiveBase;
+  Classes, SysUtils, ZSTDLib, CompressionPlatform, CompressionBase, ArchiveBase;
 
 type
   TZSTDCompressOptions = record
@@ -182,13 +184,13 @@ type
 //                   ZSTDLastError holds the reason.
 // Safe to call from a background thread as long as the AIsCancelled callback is.
 function ZSTDCompressStream(ASource, ADest: TStream; const AOption: TZSTDCompressOptions; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDCompressStream(ASource, ADest: TStream; ALevel: Integer; AThreadCount: Integer = 0; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDDecompressStream(ASource, ADest: TStream; const AOption: TZSTDDecompressOptions; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDDecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 
 // The same for data in memory: ASource points to ASourceSize bytes. These never raise exceptions either.
 // The compressed data is the same format, so it can also be decompressed with the functions above, and the other way round.
@@ -200,27 +202,27 @@ function ZSTDDecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
 //                   or 0 on failure. Fails if the result doesn't fit.
 //                   ZSTDMaxCompressedSize tells how big the buffer must be, so that compressed data always fits.
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TZSTDCompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ALevel: Integer;
-  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  AThreadCount: Integer = 0; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; const AOption: TZSTDCompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; ALevel: Integer;
-  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  AThreadCount: Integer = 0; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AOption: TZSTDCompressOptions; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  out ADestSize: NativeInt; const AOption: TZSTDCompressOptions; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
   out ADestSize: NativeInt; ALevel: Integer; AThreadCount: Integer = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 
 // ASource must have whole compressed data: anything missing from the end, or extra after it, is an error.
 // A few bytes can decompress to gigabytes. If the data isn't from a trusted source, use your own buffer: it sets the limit.
 function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 
 // The most bytes that ASourceSize bytes can take when compressed. 0 = failed, see ZSTDLastError.
 function ZSTDMaxCompressedSize(ASourceSize: NativeInt): NativeInt;
@@ -314,7 +316,7 @@ begin
 end;
 
 function ZSTDCompressStream(ASource, ADest: TStream; const AOption: TZSTDCompressOptions; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GZSTDLastError.Clear;
   try
@@ -326,7 +328,7 @@ begin
 end;
 
 function ZSTDCompressStream(ASource, ADest: TStream; ALevel: Integer; AThreadCount: Integer = 0; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TZSTDCompressOptions;
 begin
@@ -334,7 +336,7 @@ begin
 end;
 
 function ZSTDDecompressStream(ASource, ADest: TStream; const AOption: TZSTDDecompressOptions; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GZSTDLastError.Clear;
   try
@@ -346,7 +348,7 @@ begin
 end;
 
 function ZSTDDecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Option: TZSTDDecompressOptions;
 begin
@@ -359,7 +361,7 @@ end;
 //**************************************************************************************************
 
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TZSTDCompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GZSTDLastError.Clear;
   try
@@ -371,7 +373,7 @@ begin
 end;
 
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ALevel: Integer;
-  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  AThreadCount: Integer = 0; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TZSTDCompressOptions;
 begin
@@ -379,7 +381,7 @@ begin
 end;
 
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; const AOption: TZSTDCompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Dest: TResultStream;
 begin
@@ -400,7 +402,7 @@ begin
 end;
 
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; ALevel: Integer;
-  AThreadCount: Integer = 0; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  AThreadCount: Integer = 0; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TZSTDCompressOptions;
 begin
@@ -408,7 +410,7 @@ begin
 end;
 
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AOption: TZSTDCompressOptions; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  out ADestSize: NativeInt; const AOption: TZSTDCompressOptions; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Dest: TBufferStream;
 begin
@@ -431,7 +433,7 @@ end;
 
 function ZSTDCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
   out ADestSize: NativeInt; ALevel: Integer; AThreadCount: Integer = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TZSTDCompressOptions;
 begin
@@ -441,7 +443,7 @@ begin
 end;
 
 function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GZSTDLastError.Clear;
   try
@@ -453,7 +455,7 @@ begin
 end;
 
 function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Dest: TResultStream;
 begin
@@ -474,7 +476,7 @@ begin
 end;
 
 function ZSTDDecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GZSTDLastError.Clear;
   try
@@ -511,7 +513,7 @@ end;
 
 procedure TZSTDCompressOptions.Init;
 begin
-  ZeroMemory(@Self, SizeOf(Self));
+  FillChar(Self, SizeOf(Self), 0);
   CompressionLevel := ZSTD_CLEVEL_DEFAULT;
   ContentSizeFlag := True;
   DictIDFlag := True;
@@ -730,7 +732,7 @@ end;
 
 procedure TZSTDDecompressOptions.Init;
 begin
-  ZeroMemory(@Self, SizeOf(Self));
+  FillChar(Self, SizeOf(Self), 0);
 end;
 
 function TZSTDDecompressOptions.ParamMin(AParam: ZSTD_dParameter): Integer;

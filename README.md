@@ -1,14 +1,23 @@
 # Delphi.LibZstd
 
-Delphi bindings for [Zstandard (zstd)](https://github.com/meta/zstd), the fast compression library, using `libzstd.dll`.
+Delphi and Free Pascal bindings for [Zstandard (zstd)](https://github.com/meta/zstd), the fast compression library, using `libzstd.dll`, or `libzstd.so.1` in Linux.
 
 - `ZSTDLib.pas`: the C API of the DLL
 - `ZSTD.pas`: stream classes and simple functions for streams and [data in memory](#data-in-memory)
 - `ArchiveBase.pas`: common base classes for [archives with several files](#archives-with-several-files)
 - `LZ4Lib.pas` and `LZ4.pas`: the same for [LZ4](https://github.com/lz4/lz4), using `liblz4.dll`
 - `CompressionBase.pas`: what `ZSTD.pas` and `LZ4.pas` have in common
+- `CompressionPlatform.pas` and `CompressionPlatform.inc`: everything that is different in Delphi and Free Pascal, or in Windows and Linux
 
-Currently tested with zstd 1.6.0 and Delphi 13, on Win32 and Win64.
+Currently tested with:
+
+| Compiler | Win32 | Win64 | Linux64 |
+|---|---|---|---|
+| Delphi 13 | Yes | Yes | No |
+| Free Pascal 3.2.2 (the one in the Lazarus release) | Yes | Yes | Yes |
+| Free Pascal 3.3.1 (trunk) | Yes | Yes | Yes |
+
+In Windows with zstd 1.6.0, and in Linux with the versions that come with Ubuntu 24.04 (1.5.5) and 26.04 (1.5.7). For Free Pascal there is [more information below](#lazarus-and-free-pascal).
 
 ## Getting started
 
@@ -131,6 +140,42 @@ end;
 - The formats have no index, so listing the files reads through the whole archive, and extracting one file reads up to that file.
 - The LZ4 classes need `liblz4.dll`, which this repository doesn't have.
 
+## Lazarus and Free Pascal
+
+Everything in `Source\LibZStd` works with Free Pascal 3.2.2 and newer. Add the folder to both the unit and the include file search path (`-Fu` and `-Fi`). The demos are only for Delphi.
+
+In Linux the libraries come from the system, for example in Ubuntu:
+
+```
+sudo apt install libzstd1 liblz4-1
+```
+
+A `libzstd.so.1` beside the program is used first, if there is one.
+
+The differences to Delphi:
+
+- **Cancelling:** Free Pascal 3.2 has no anonymous functions, so the function that cancels must be a method. In 3.3.1 also anonymous functions work.
+
+```pascal
+// function TMyForm.IsCancelled: Boolean;
+ZSTDCompressStream(LSource, LDest, 3, 4, 0, IsCancelled); // in {$MODE OBJFPC}: @IsCancelled
+```
+
+- **Letters of other languages in file names:** strings must be UTF-8. In programs made with Lazarus they already are. A Windows program without Lazarus needs these lines at the start. Otherwise files whose names have letters outside the character set of Windows can't be read or written, and the functions return an error.
+
+```pascal
+SetMultiByteConversionCodePage(CP_UTF8);
+SetMultiByteRTLFileSystemCodePage(CP_UTF8);
+```
+
+- **Threads in Linux:** if your own program uses the library from several threads, it needs `cthreads` as the first unit, like every Free Pascal program with threads. The worker threads of zstd and LZ4 work without it.
+
+Archives work the same way in Windows and Linux, and can be moved from one to the other. In Linux:
+
+- `a.txt` and `A.txt` are two different files, and names that Windows doesn't allow are allowed. Extracting such an archive in Windows fails with an error if a name is not allowed there. If only upper and lower case are different, the later file overwrites the earlier one.
+- Links to files are followed. Links to folders, pipes and devices are left out, and listed in `Skipped`.
+- Owners and permissions are not stored, so a program must be made executable again after extracting.
+
 ## Folders
 
 | Folder | Contents |
@@ -138,7 +183,7 @@ end;
 | `Source\LibZStd` | The library units |
 | `Source\Demos\Simple` | Demo: compress a file, benchmark all levels and thread counts, cancel |
 | `Source\Demos\Benchmark` | Command-line benchmark, makes tables like the one [below](#benchmark) |
-| `Source\UnitTests` | [Unit tests](#unit-tests) |
+| `Source\UnitTests` | [Unit tests](#unit-tests), for Free Pascal in the folder `Lazarus` |
 | `Source\3RdParty` | Other libraries as git submodules, and a script that updates them |
 | `libzstd-dll\libstd` | Official zstd sources (git submodule) |
 | `libzstd-dll\BuildScripts` | Scripts and instructions for building the DLL |
@@ -159,6 +204,15 @@ Open `Source\UnitTests\LibZstdTests.dproj` and run it. The exit code is 0 only i
 The tests use the `libzstd.dll` made by the [build scripts](libzstd-dll/BuildScripts/README.md), or one that is beside the exe in `Build\UnitTests\<Platform>\<Config>`. To test LZ4 too, put `liblz4.dll` beside the exe. Without it the LZ4 tests are left out, and the program says so.
 
 `Source\3RdParty\Update-3RdParty.bat` updates all submodules in that folder to their newest versions. It doesn't commit anything.
+
+**Free Pascal** has its own tests, because DUnitX is only for Delphi. They use FPCUnit, which comes with Free Pascal. Open `Source\UnitTests\Lazarus\LibZstdFpcTests.lpi` in Lazarus and run it. The program goes to `Build\UnitTests\<CPU>-<OS>`, and in Windows `libzstd.dll` must be copied there. They can also be compiled without Lazarus, for example in Linux:
+
+```
+cd Source/UnitTests/Lazarus
+mkdir -p /tmp/tests
+fpc -Fu../../LibZStd -Fi../../LibZStd -FU/tmp/tests -FE/tmp/tests LibZstdFpcTests.lpr
+/tmp/tests/LibZstdFpcTests
+```
 
 ## Benchmark
 
@@ -261,10 +315,11 @@ The goal is to support Delphi 11 and later, and to keep up with new versions. Ol
 - [ ] Test with Delphi 11 and 12
 
 **Lazarus / Free Pascal** (lower priority)
-- [ ] Win32
-- [ ] Win64
-- [ ] Linux
+- [x] Win32
+- [x] Win64
+- [x] Linux
 - [ ] macOS
+- [ ] Demos
 
 ## License and credits
 

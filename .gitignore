@@ -23,3 +23,11 @@
 *.~*
 __history/
 __recovery/
+
+# Lazarus and Free Pascal
+*.ppu
+*.o
+*.rsj
+*.compiled
+*.lps
+backup/

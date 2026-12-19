@@ -13,10 +13,12 @@ unit ArchiveBase;
 // - TZSTDArchiveCompressor and TZSTDArchiveDecompressor in unit ZSTD
 // - TLZ4ArchiveCompressor and TLZ4ArchiveDecompressor in unit LZ4
 
+{$I CompressionPlatform.inc}
+
 interface
 
 uses
-  Windows, Classes, SysUtils, Generics.Collections, CompressionBase;
+  Classes, SysUtils, Generics.Collections, CompressionPlatform, CompressionBase;
 
 type
   EArchiveError = class(Exception);
@@ -41,7 +43,7 @@ type
   // An object can be used for several archives after each other, but only from one thread at a time.
   TCustomArchive = class abstract
   private
-    FIsCancelled: TFunc<Boolean>;
+    FIsCancelled: TIsCancelledFunc;
     FLastError: string;
     FSkipped: TArray<string>;
     FBuffer: TBytes;
@@ -53,7 +55,7 @@ type
     property LastError: string read FLastError; // 'ExceptionClass: message'
     // Links, devices and such, which were left out by AddFolder (since CreateArchive) or by the last ExtractArchive
     property Skipped: TArray<string> read FSkipped;
-    property IsCancelled: TFunc<Boolean> read FIsCancelled write FIsCancelled; // called between 64 KB chunks
+    property IsCancelled: TIsCancelledFunc read FIsCancelled write FIsCancelled; // called between 64 KB chunks
   end;
 
   // Makes archives: CreateArchive, any number of Add* calls, and CloseArchive.
@@ -65,7 +67,7 @@ type
   // The constructor and RegisterLevel raise an exception when the compression level is not valid for the format.
   TCustomArchiveCompressor = class abstract(TCustomArchive)
   private type
-    TFolderItem = record
+    TArchiveItem = record
       FileName: string; // '' = empty folder
       Name: string;
       Level: Integer;
@@ -81,13 +83,15 @@ type
     FBroken: Boolean; // cancelled or failed while writing: the archive can't be finished
     procedure StartArchive(ADest: TStream; const AArchiveName: string);
     procedure EndArchive(AKeep: Boolean);
-    function DoWrite(const AAction: TProc): Boolean;
+    procedure StartWrite;
+    procedure WriteFailed(E: Exception);
+    function WriteEnd: Boolean;
     procedure SelectLevel(ALevel: Integer);
     procedure WriteHeader(const AName: string; AType: AnsiChar; ASize, AUnixTime: Int64);
     procedure WritePadding(ASize: Int64);
     procedure WriteEntry(const AName: string; AType: AnsiChar; ASource: TStream; ASize, AUnixTime: Int64; ALevel: Integer);
     procedure WriteFile(const AFileName, AName: string; ALevel: Integer);
-    procedure CollectFolder(const AFolder, APrefix: string; AItems: TList<TFolderItem>);
+    procedure CollectFolder(const AFolder, APrefix: string; AItems: TList<TArchiveItem>);
     procedure WriteFolder(const AFolder, APrefix: string);
   protected
     // Raises an exception if the format doesn't have this compression level
@@ -121,11 +125,8 @@ type
   // Lists and extracts archives. Works with all .tar files in the same compression format, not only those made with
   // TCustomArchiveCompressor. Compression levels don't matter here: the compressed data has what is needed.
   TCustomArchiveDecompressor = class abstract(TCustomArchive)
-  private type
-    TEntryHandler = reference to function(const AEntry: TArchiveEntry; AData: TStream): Boolean; // False = stop reading
   private
-    function DoRead(const AAction: TProc): Boolean;
-    procedure ReadArchive(ASource: TStream; const AHandler: TEntryHandler);
+    procedure ReadEntry(const AEntry: TArchiveEntry; AData: TStream; const AFolder: string);
     procedure ReadEntries(ASource: TStream; out AEntries: TArray<TArchiveEntry>);
     procedure ReadToFolder(ASource: TStream; const AFolder: string);
     procedure ReadOneFile(ASource: TStream; const AName: string; ADest: TStream);
@@ -145,8 +146,6 @@ type
   end;
 
 implementation
-
-{$WARN SYMBOL_PLATFORM OFF} // the whole library is for Windows only
 
 uses
   DateUtils, Generics.Defaults;
@@ -200,27 +199,6 @@ type
     Padding: array[0..11] of AnsiChar;
   end;
 
-//**************************************************************************************************
-// Time: tar uses seconds since 1970, in UTC
-//**************************************************************************************************
-
-const
-  FileTimeUnixEpoch = 116444736000000000;
-  FileTimePerSecond = 10000000;
-
-function FileTimeToUnix(const AFileTime: TFileTime): Int64;
-begin
-  Result := (Int64(AFileTime.dwHighDateTime) shl 32 or AFileTime.dwLowDateTime - FileTimeUnixEpoch) div FileTimePerSecond;
-end;
-
-function UnixNow: Int64;
-var
-  FileTime: TFileTime;
-begin
-  GetSystemTimeAsFileTime(FileTime);
-  Result := FileTimeToUnix(FileTime);
-end;
-
 // Keeps damaged times inside the range that TDateTime and Windows can handle (years 1601-9999)
 function LimitUnixTime(AUnixTime: Int64): Int64;
 begin
@@ -233,9 +211,10 @@ end;
 // Names
 //**************************************************************************************************
 
+// The folders are separated with / in archives
 function NormalizeName(const AName: string): string;
 begin
-  Result := StringReplace(AName, '\', '/', [rfReplaceAll]);
+  Result := StringReplace(AName, PathDelim, '/', [rfReplaceAll]);
   while Copy(Result, 1, 2) = './' do
     Delete(Result, 1, 2);
   while (Result <> '') and (Result[Length(Result)] = '/') do
@@ -246,39 +225,14 @@ end;
 
 // Raises an exception if the name could point outside the folder it's extracted to, or to something else than a file
 procedure CheckName(const AName: string);
-const
-  DeviceNames: array[0..5] of string = ('CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$');
 var
-  Part, Base: string;
-  C: Char;
-  Invalid: Boolean;
-  Device: string;
+  Part: string;
 begin
-  Invalid := AName = '';
-  for C in AName do
-    if (C < ' ') or CharInSet(C, [':', '*', '?', '"', '<', '>', '|']) then
-      Invalid := True;
-
-  for Part in AName.Split(['/']) do
-    begin
-      // Windows ignores dots and spaces at the end, so this covers '..' and all its disguises
-      if (Part = '') or CharInSet(Part[Length(Part)], ['.', ' ']) then
-        begin
-          Invalid := True;
-          Break;
-        end;
-      Base := UpperCase(Trim(Part.Split(['.'])[0]));
-      for Device in DeviceNames do
-        if Base = Device then
-          Invalid := True;
-      if (Length(Base) = 4) and ((Copy(Base, 1, 3) = 'COM') or (Copy(Base, 1, 3) = 'LPT')) and
-        CharInSet(Base[4], ['0'..'9', #$B9, #$B2, #$B3])
-      then
-        Invalid := True;
-    end;
-
-  if Invalid then
+  if AName = '' then
     raise EArchiveError.CreateResFmt(@SInvalidName, [AName]);
+  for Part in AName.Split(['/']) do
+    if not IsSafeFileName(Part) then
+      raise EArchiveError.CreateResFmt(@SInvalidName, [AName]);
 end;
 
 function NormalizeExtension(const AExtension: string): string;
@@ -288,7 +242,7 @@ begin
   if Copy(Result, 1, 1) = '.' then Delete(Result, 1, 1);
   if Result.IndexOfAny(['.', '*', '?', '/', '\', ':']) >= 0 then // only the last extension is compared, so 'tar.gz' would never match
     raise EArchiveError.CreateResFmt(@SInvalidExtension, [AExtension]);
-  Result := Result.ToLowerInvariant;
+  Result := LowerCaseText(Result);
 end;
 
 //**************************************************************************************************
@@ -326,20 +280,6 @@ begin
       if AField[I] = #0 then Break;
       Result := Result + AField[I];
     end;
-end;
-
-// Names should be UTF-8, but old programs used the character set of the computer. Windows-1252 is the most common one,
-// and there every byte is a character, so that different names always stay different.
-function DecodeName(AName: RawByteString): string;
-const
-  Windows1252 = 1252;
-begin
-  if AName = '' then Exit('');
-  if MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, PAnsiChar(AName), Length(AName), nil, 0) > 0 then
-    SetCodePage(AName, CP_UTF8, False)
-  else
-    SetCodePage(AName, Windows1252, False);
-  Result := string(AName);
 end;
 
 function GetNumber(const AField: array of AnsiChar): Int64;
@@ -432,7 +372,7 @@ begin
       Equal := Pos(UTF8String('='), Item);
       if Equal = 0 then
         raise EArchiveError.CreateRes(@SNotTar);
-      AValues.AddOrSetValue(string(Copy(Item, 1, Equal - 1)), DecodeName(Copy(Item, Equal + 1, MaxInt)));
+      AValues.AddOrSetValue(string(Copy(Item, 1, Equal - 1)), DecodeFileName(Copy(Item, Equal + 1, MaxInt)));
       Inc(Start, Size);
     end;
 end;
@@ -525,7 +465,7 @@ end;
 
 function TCustomArchiveCompressor.LevelForFile(const AFileName: string): Integer;
 begin
-  if not FLevels.TryGetValue(Copy(ExtractFileExt(AFileName), 2, MaxInt).ToLowerInvariant, Result) then
+  if not FLevels.TryGetValue(LowerCaseText(Copy(ExtractFileExt(AFileName), 2, MaxInt)), Result) then
     Result := FDefaultLevel;
 end;
 
@@ -555,25 +495,21 @@ begin
     SysUtils.DeleteFile(ArchiveName);
 end;
 
-function TCustomArchiveCompressor.DoWrite(const AAction: TProc): Boolean;
+// Every function that writes to the archive begins with this, and calls WriteFailed if an exception is raised.
+// They do nothing if FBroken is set: LastError still has the original reason.
+procedure TCustomArchiveCompressor.StartWrite;
 begin
-  Result := False;
-  if FBroken then Exit; // LastError still has the original reason
   FLastError := '';
-  try
-    if not Assigned(FDest) then
-      raise EArchiveError.CreateRes(@SNotOpen);
-    CheckCancelled;
-    AAction();
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      SetLastError(E);
-      if E is EArchiveCancelled then
-        FBroken := True;
-    end;
-  end;
+  if not Assigned(FDest) then
+    raise EArchiveError.CreateRes(@SNotOpen);
+  CheckCancelled;
+end;
+
+procedure TCustomArchiveCompressor.WriteFailed(E: Exception);
+begin
+  SetLastError(E);
+  if E is EArchiveCancelled then
+    FBroken := True;
 end;
 
 function TCustomArchiveCompressor.CreateArchive(const AArchiveName: string): Boolean;
@@ -606,21 +542,31 @@ begin
   end;
 end;
 
+function TCustomArchiveCompressor.WriteEnd: Boolean;
+var
+  EndBlocks: array[0..2 * TarBlockSize - 1] of Byte;
+begin
+  Result := False;
+  if FBroken then Exit;
+  try
+    StartWrite;
+    FBroken := True; // stays so if something below fails
+    if not Assigned(FCompressor) then
+      SelectLevel(FDefaultLevel);
+    FillChar(EndBlocks, SizeOf(EndBlocks), 0);
+    FCompressor.WriteBuffer(EndBlocks, SizeOf(EndBlocks));
+    FCompressor.Finish;
+    FBroken := False;
+    Result := True;
+  except
+    on E: Exception do
+      WriteFailed(E);
+  end;
+end;
+
 function TCustomArchiveCompressor.CloseArchive: Boolean;
 begin
-  Result := DoWrite(
-    procedure
-    var
-      EndBlocks: array[0..2 * TarBlockSize - 1] of Byte;
-    begin
-      FBroken := True; // stays so if something below fails
-      if not Assigned(FCompressor) then
-        SelectLevel(FDefaultLevel);
-      FillChar(EndBlocks, SizeOf(EndBlocks), 0);
-      FCompressor.WriteBuffer(EndBlocks, SizeOf(EndBlocks));
-      FCompressor.Finish;
-      FBroken := False;
-    end);
+  Result := WriteEnd;
   EndArchive(Result);
   FBroken := False;
 end;
@@ -677,7 +623,7 @@ var
   ShortName: RawByteString;
   I: Integer;
 begin
-  Name := UTF8Encode(AName);
+  Name := EncodeFileName(AName);
   if AType = TypeFolder then
     Name := Name + '/';
 
@@ -711,7 +657,7 @@ var
 begin
   Name := NormalizeName(AName);
   CheckName(Name);
-  if FNames.ContainsKey(Name.ToLowerInvariant) then
+  if FNames.ContainsKey(FileNameKey(Name)) then
     raise EArchiveError.CreateResFmt(@SDuplicateName, [Name]);
 
   FBroken := True; // stays so if something below fails: the archive would have half a file in the middle
@@ -719,20 +665,17 @@ begin
   WriteHeader(Name, AType, ASize, AUnixTime);
   CopyData(ASource, FCompressor, ASize);
   WritePadding(ASize);
-  FNames.Add(Name.ToLowerInvariant, True);
+  FNames.Add(FileNameKey(Name), True);
   FBroken := False;
 end;
 
 procedure TCustomArchiveCompressor.WriteFile(const AFileName, AName: string; ALevel: Integer);
 var
   Source: TFileStream;
-  FileTime: TFileTime;
 begin
   Source := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
   try
-    if not GetFileTime(Source.Handle, nil, nil, @FileTime) then
-      RaiseLastOSError;
-    WriteEntry(AName, TypeFile, Source, Source.Size, FileTimeToUnix(FileTime), ALevel);
+    WriteEntry(AName, TypeFile, Source, Source.Size, GetModifiedTime(Source), ALevel);
   finally
     Source.Free;
   end;
@@ -740,84 +683,88 @@ end;
 
 function TCustomArchiveCompressor.AddFile(const AFileName, ANameInArchive: string): Boolean;
 begin
-  Result := DoWrite(
-    procedure
-    begin
-      if ANameInArchive = '' then WriteFile(AFileName, ExtractFileName(AFileName), LevelForFile(AFileName))
-                             else WriteFile(AFileName, ANameInArchive, LevelForFile(ANameInArchive));
-    end);
+  Result := False;
+  if FBroken then Exit;
+  try
+    StartWrite;
+    if ANameInArchive = '' then WriteFile(AFileName, ExtractFileName(AFileName), LevelForFile(AFileName))
+                           else WriteFile(AFileName, ANameInArchive, LevelForFile(ANameInArchive));
+    Result := True;
+  except
+    on E: Exception do
+      WriteFailed(E);
+  end;
 end;
 
 function TCustomArchiveCompressor.AddStream(ASource: TStream; const ANameInArchive: string; AModifiedUtc: TDateTime): Boolean;
+var
+  UnixTime: Int64;
 begin
-  Result := DoWrite(
-    procedure
-    var
-      UnixTime: Int64;
-    begin
-      if AModifiedUtc = 0 then UnixTime := UnixNow
-                          else UnixTime := DateTimeToUnix(AModifiedUtc, True);
-      WriteEntry(ANameInArchive, TypeFile, ASource, ASource.Size - ASource.Position, UnixTime, LevelForFile(ANameInArchive));
-    end);
+  Result := False;
+  if FBroken then Exit;
+  try
+    StartWrite;
+    if AModifiedUtc = 0 then UnixTime := UnixNow
+                        else UnixTime := DateTimeToUnix(AModifiedUtc, True);
+    WriteEntry(ANameInArchive, TypeFile, ASource, ASource.Size - ASource.Position, UnixTime, LevelForFile(ANameInArchive));
+    Result := True;
+  except
+    on E: Exception do
+      WriteFailed(E);
+  end;
 end;
 
-procedure TCustomArchiveCompressor.CollectFolder(const AFolder, APrefix: string; AItems: TList<TFolderItem>);
-const
-  LinkTags: array[0..1] of DWORD = ($A000000C, $A0000003); // symbolic link, junction
+procedure TCustomArchiveCompressor.CollectFolder(const AFolder, APrefix: string; AItems: TList<TArchiveItem>);
 var
-  Search: TSearchRec;
-  Item: TFolderItem;
-  Code: Integer;
-  Empty: Boolean;
+  Contents: TList<TFolderItem>;
+  Found: TFolderItem;
+  Item: TArchiveItem;
 begin
   CheckCancelled;
-  Empty := True;
-  Code := FindFirst(AFolder + '*', faAnyFile, Search);
-  if Code = 0 then
-    try
-      while Code = 0 do
-        begin
-          if (Search.Name <> '.') and (Search.Name <> '..') then
-            begin
-              Empty := False;
-              Item.FileName := AFolder + Search.Name;
-              Item.Name := APrefix + Search.Name;
-              if Search.Attr and faDirectory = 0 then
-                begin
-                  Item.Level := LevelForFile(Search.Name);
-                  if not SameText(Item.FileName, FArchiveName) then // the archive itself can be in the same folder
-                    AItems.Add(Item);
-                end
-              else
-              // A linked folder could be a parent of this one, and never end
-              if (Search.FindData.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0) and
-                ((Search.FindData.dwReserved0 = LinkTags[0]) or (Search.FindData.dwReserved0 = LinkTags[1]))
-              then
-                FSkipped := FSkipped + [Item.FileName]
-              else
-                CollectFolder(Item.FileName + '\', Item.Name + '/', AItems);
-            end;
-          Code := FindNext(Search);
+  Contents := TList<TFolderItem>.Create;
+  try
+    ListFolder(AFolder, Contents);
+    for Found in Contents do
+      begin
+        Item.FileName := AFolder + Found.Name;
+        Item.Name := APrefix + Found.Name;
+        Item.Level := LevelForFile(Found.Name);
+        case Found.Kind of
+          fikFile:
+            if FileNameKey(Item.FileName) <> FileNameKey(FArchiveName) then // the archive itself can be in the same folder
+              AItems.Add(Item);
+          fikFolder:
+            CollectFolder(Item.FileName + PathDelim, Item.Name + '/', AItems);
+          fikOther: // a linked folder could be a parent of this one, and never end
+            FSkipped := FSkipped + [Item.FileName];
         end;
-    finally
-      FindClose(Search);
-    end;
-  if (Code <> ERROR_NO_MORE_FILES) and (Code <> ERROR_FILE_NOT_FOUND) then
-    RaiseLastOSError(Code);
+      end;
 
-  if Empty and (APrefix <> '') then
-    begin
-      Item.FileName := '';
-      Item.Name := APrefix;
-      Item.Level := FDefaultLevel;
-      AItems.Add(Item);
-    end;
+    if (Contents.Count = 0) and (APrefix <> '') then
+      begin
+        Item.FileName := '';
+        Item.Name := APrefix;
+        Item.Level := FDefaultLevel;
+        AItems.Add(Item);
+      end;
+  finally
+    Contents.Free;
+  end;
+end;
+
+function CompareArchiveItems({$IFDEF HAS_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} ALeft, ARight: TCustomArchiveCompressor.TArchiveItem): Integer;
+begin
+  Result := ALeft.Level - ARight.Level;
+  if Result = 0 then
+    Result := CompareText(ExtractFileExt(ALeft.FileName), ExtractFileExt(ARight.FileName));
+  if Result = 0 then
+    Result := CompareText(ALeft.Name, ARight.Name);
 end;
 
 procedure TCustomArchiveCompressor.WriteFolder(const AFolder, APrefix: string);
 var
-  Items: TList<TFolderItem>;
-  Item: TFolderItem;
+  Items: TList<TArchiveItem>;
+  Item: TArchiveItem;
   Prefix: string;
 begin
   if not DirectoryExists(AFolder) then
@@ -826,18 +773,10 @@ begin
   if Prefix <> '' then
     Prefix := Prefix + '/';
 
-  Items := TList<TFolderItem>.Create;
+  Items := TList<TArchiveItem>.Create;
   try
     CollectFolder(IncludeTrailingPathDelimiter(ExpandFileName(AFolder)), Prefix, Items);
-    Items.Sort(TComparer<TFolderItem>.Construct(
-      function(const ALeft, ARight: TFolderItem): Integer
-      begin
-        Result := TComparer<Integer>.Default.Compare(ALeft.Level, ARight.Level);
-        if Result = 0 then
-          Result := CompareText(ExtractFileExt(ALeft.FileName), ExtractFileExt(ARight.FileName));
-        if Result = 0 then
-          Result := CompareText(ALeft.Name, ARight.Name);
-      end));
+    Items.Sort(TComparer<TArchiveItem>.Construct(CompareArchiveItems));
     for Item in Items do
       if Item.FileName <> '' then WriteFile(Item.FileName, Item.Name, Item.Level)
                              else WriteEntry(Item.Name, TypeFolder, nil, 0, UnixNow, Item.Level);
@@ -848,23 +787,262 @@ end;
 
 function TCustomArchiveCompressor.AddFolder(const AFolder, AFolderInArchive: string): Boolean;
 begin
-  Result := DoWrite(
-    procedure
+  Result := False;
+  if FBroken then Exit;
+  try
+    StartWrite;
+    WriteFolder(AFolder, AFolderInArchive);
+    Result := True;
+  except
+    on E: Exception do
+      WriteFailed(E);
+  end;
+end;
+
+//**************************************************************************************************
+// TTarReader
+//**************************************************************************************************
+
+type
+  // Goes through the files, folders and other entries of an archive
+  TTarReader = class
+  private
+    FArchive: TCustomArchiveDecompressor;
+    FData: TStream;
+    FHeader: TTarHeader;
+    FNextHeader: Int64; // position in FData
+    FLongName: RawByteString;
+    FPax: TDictionary<string, string>;
+    function ReadHeader: Boolean;
+    function ReadText(ASize: Int64): UTF8String;
+    function GetEntry: TArchiveEntry;
+  public
+    constructor Create(AArchive: TCustomArchiveDecompressor; ASource: TStream);
+    destructor Destroy; override;
+    // False = there are no more entries, and the rest of the compressed data was read too: checksums are at the end
+    function Next(out AEntry: TArchiveEntry): Boolean;
+    property Data: TStream read FData; // the caller can read AEntry.Size bytes after Next, or nothing
+  end;
+
+constructor TTarReader.Create(AArchive: TCustomArchiveDecompressor; ASource: TStream);
+begin
+  inherited Create;
+  FArchive := AArchive;
+  FPax := TDictionary<string, string>.Create;
+  FData := AArchive.CreateDecompressStream(ASource);
+end;
+
+destructor TTarReader.Destroy;
+begin
+  FData.Free;
+  FPax.Free;
+  inherited Destroy;
+end;
+
+function TTarReader.ReadHeader: Boolean;
+var
+  Count, Total: Integer;
+begin
+  Total := 0;
+  while Total < SizeOf(FHeader) do
     begin
-      WriteFolder(AFolder, AFolderInArchive);
-    end);
+      Count := FData.Read((PByte(@FHeader) + Total)^, SizeOf(FHeader) - Total);
+      if Count <= 0 then
+        raise EArchiveError.CreateRes(@SIncomplete); // also between files: the end of the archive has empty blocks
+      Inc(Total, Count);
+    end;
+  Result := not IsEmptyBlock(FHeader);
+  if Result and (GetNumber(FHeader.Checksum) <> GetChecksum(FHeader)) then
+    raise EArchiveError.CreateRes(@SNotTar);
+end;
+
+function TTarReader.ReadText(ASize: Int64): UTF8String;
+begin
+  if (ASize < 0) or (ASize > MaxExtraHeaderSize) then
+    raise EArchiveError.CreateRes(@SNotTar);
+  SetLength(Result, ASize);
+  if ASize > 0 then
+    FData.ReadBuffer(Result[1], ASize);
+  FArchive.CopyData(FData, nil, PaddingOf(ASize));
+end;
+
+function TTarReader.GetEntry: TArchiveEntry;
+var
+  Value: string;
+  UnixTime: Int64;
+begin
+  Result.Size := GetNumber(FHeader.Size);
+  UnixTime := GetNumber(FHeader.ModifiedTime);
+  if FLongName <> '' then
+    Result.Name := DecodeFileName(FLongName)
+  else
+  if (GetText(FHeader.Magic) = 'ustar') and (FHeader.Prefix[0] <> #0) then // GNU tar has 'ustar ' and no prefix
+    Result.Name := DecodeFileName(GetText(FHeader.Prefix) + '/' + GetText(FHeader.Name))
+  else
+    Result.Name := DecodeFileName(GetText(FHeader.Name));
+
+  if FPax.TryGetValue('path', Value) then
+    Result.Name := Value;
+  if FPax.TryGetValue('size', Value) then
+    Result.Size := StrToInt64Def(Value, -1);
+  if FPax.TryGetValue('mtime', Value) then
+    UnixTime := StrToInt64Def(Value.Split(['.'])[0], 0);
+  if (Result.Size < 0) or (Result.Size > High(Int64) - FData.Position - TarBlockSize) then // no overflow when skipping it
+    raise EArchiveError.CreateRes(@SNotTar);
+  Result.ModifiedUtc := UnixToDateTime(LimitUnixTime(UnixTime), True);
+
+  case FHeader.TypeFlag of
+    TypeFile, TypeOldFile, TypeReserved:
+      if Result.Name.EndsWith('/') then Result.Kind := aekFolder // very old archives
+                                   else Result.Kind := aekFile;
+    TypeFolder:
+      Result.Kind := aekFolder;
+  else
+    Result.Kind := aekOther;
+  end;
+  for Value in FPax.Keys do
+    if Value.StartsWith('GNU.sparse.') then // only a part of the real file, in a special format
+      Result.Kind := aekOther;
+  if CharInSet(FHeader.TypeFlag, ['2'..'6']) then
+    Result.Size := 0; // these have no data, whatever the size says
+  Result.Name := NormalizeName(Result.Name);
+end;
+
+function TTarReader.Next(out AEntry: TArchiveEntry): Boolean;
+begin
+  FArchive.CopyData(FData, nil, FNextHeader - FData.Position); // what was not read of the previous entry
+  while ReadHeader do
+    begin
+      FArchive.CheckCancelled;
+      case FHeader.TypeFlag of
+        TypePax:
+          ReadPaxRecords(ReadText(GetNumber(FHeader.Size)), FPax);
+        TypeLongName:
+          FLongName := RawByteString(PAnsiChar(ReadText(GetNumber(FHeader.Size)))); // ends with #0
+        TypeGlobalPax, TypeLongLink:
+          ReadText(GetNumber(FHeader.Size));
+      else
+        AEntry := GetEntry;
+        FLongName := '';
+        FPax.Clear;
+        FNextHeader := FData.Position + AEntry.Size + PaddingOf(AEntry.Size);
+        if AEntry.Name <> '' then Exit(True);
+        FArchive.CopyData(FData, nil, FNextHeader - FData.Position); // '' = the root folder itself
+      end;
+    end;
+
+  repeat
+    FArchive.CheckCancelled;
+  until FData.Read(FArchive.FBuffer[0], Length(FArchive.FBuffer)) <= 0;
+  Result := False;
 end;
 
 //**************************************************************************************************
 // TCustomArchiveDecompressor
 //**************************************************************************************************
 
-function TCustomArchiveDecompressor.DoRead(const AAction: TProc): Boolean;
+procedure TCustomArchiveDecompressor.ReadEntries(ASource: TStream; out AEntries: TArray<TArchiveEntry>);
+var
+  Reader: TTarReader;
+  Entry: TArchiveEntry;
+  Entries: TList<TArchiveEntry>;
+begin
+  Entries := nil;
+  Reader := TTarReader.Create(Self, ASource);
+  try
+    Entries := TList<TArchiveEntry>.Create;
+    while Reader.Next(Entry) do
+      Entries.Add(Entry);
+    AEntries := Entries.ToArray;
+  finally
+    Entries.Free;
+    Reader.Free;
+  end;
+end;
+
+// AFolder ends with a path delimiter
+procedure TCustomArchiveDecompressor.ReadEntry(const AEntry: TArchiveEntry; AData: TStream; const AFolder: string);
+var
+  FileName: string;
+  Dest: TFileStream;
+  Complete: Boolean;
+begin
+  if AEntry.Kind = aekOther then
+    begin
+      FSkipped := FSkipped + [AEntry.Name];
+      Exit;
+    end;
+
+  CheckName(AEntry.Name);
+  FileName := AFolder + StringReplace(AEntry.Name, '/', PathDelim, [rfReplaceAll]);
+  if AEntry.Kind = aekFolder then
+    begin
+      if not MakeFolder(FileName) then
+        RaiseLastOSError;
+      Exit;
+    end;
+
+  if not MakeFolder(FolderOfFile(FileName)) then
+    RaiseLastOSError;
+  Complete := False;
+  Dest := TFileStream.Create(FileName, fmCreate);
+  try
+    CopyData(AData, Dest, AEntry.Size);
+    SetModifiedTime(Dest, DateTimeToUnix(AEntry.ModifiedUtc, True));
+    Complete := True;
+  finally
+    Dest.Free;
+    if not Complete then
+      SysUtils.DeleteFile(FileName);
+  end;
+end;
+
+procedure TCustomArchiveDecompressor.ReadToFolder(ASource: TStream; const AFolder: string);
+var
+  Reader: TTarReader;
+  Entry: TArchiveEntry;
+  Folder: string;
+begin
+  FSkipped := nil;
+  Folder := IncludeTrailingPathDelimiter(ExpandFileName(AFolder));
+  ForceDirectories(Folder);
+  Reader := TTarReader.Create(Self, ASource);
+  try
+    while Reader.Next(Entry) do
+      ReadEntry(Entry, Reader.Data, Folder);
+  finally
+    Reader.Free;
+  end;
+end;
+
+procedure TCustomArchiveDecompressor.ReadOneFile(ASource: TStream; const AName: string; ADest: TStream);
+var
+  Reader: TTarReader;
+  Entry: TArchiveEntry;
+  Key: string;
+begin
+  Key := FileNameKey(NormalizeName(AName));
+  Reader := TTarReader.Create(Self, ASource);
+  try
+    while Reader.Next(Entry) do
+      if (Entry.Kind = aekFile) and (FileNameKey(Entry.Name) = Key) then
+        begin
+          CopyData(Reader.Data, ADest, Entry.Size);
+          Exit;
+        end;
+  finally
+    Reader.Free;
+  end;
+  raise EArchiveError.CreateResFmt(@SNotFound, [AName]);
+end;
+
+function TCustomArchiveDecompressor.ListArchive(ASource: TStream; out AEntries: TArray<TArchiveEntry>): Boolean;
 begin
   Result := False;
+  AEntries := nil;
   FLastError := '';
   try
-    AAction();
+    ReadEntries(ASource, AEntries);
     Result := True;
   except
     on E: Exception do
@@ -872,291 +1050,91 @@ begin
   end;
 end;
 
-// Calls AHandler for every file, folder and other entry. The handler can read AEntry.Size bytes from AData, or nothing.
-procedure TCustomArchiveDecompressor.ReadArchive(ASource: TStream; const AHandler: TEntryHandler);
-var
-  Data: TStream;
-  Header: TTarHeader;
-  LongName: RawByteString;
-  Pax: TDictionary<string, string>;
-
-  function ReadHeader: Boolean;
-  var
-    Count, Total: Integer;
-  begin
-    Total := 0;
-    while Total < SizeOf(Header) do
-      begin
-        Count := Data.Read((PByte(@Header) + Total)^, SizeOf(Header) - Total);
-        if Count <= 0 then
-          raise EArchiveError.CreateRes(@SIncomplete); // also between files: the end of the archive has empty blocks
-        Inc(Total, Count);
-      end;
-    Result := not IsEmptyBlock(Header);
-    if Result and (GetNumber(Header.Checksum) <> GetChecksum(Header)) then
-      raise EArchiveError.CreateRes(@SNotTar);
-  end;
-
-  function ReadText(ASize: Int64): UTF8String;
-  begin
-    if (ASize < 0) or (ASize > MaxExtraHeaderSize) then
-      raise EArchiveError.CreateRes(@SNotTar);
-    SetLength(Result, ASize);
-    if ASize > 0 then
-      Data.ReadBuffer(Result[1], ASize);
-    CopyData(Data, nil, PaddingOf(ASize));
-  end;
-
-  function GetEntry: TArchiveEntry;
-  var
-    Value: string;
-    UnixTime: Int64;
-  begin
-    Result.Size := GetNumber(Header.Size);
-    UnixTime := GetNumber(Header.ModifiedTime);
-    if LongName <> '' then
-      Result.Name := DecodeName(LongName)
-    else
-    if (GetText(Header.Magic) = 'ustar') and (Header.Prefix[0] <> #0) then // GNU tar has 'ustar ' and no prefix
-      Result.Name := DecodeName(GetText(Header.Prefix) + '/' + GetText(Header.Name))
-    else
-      Result.Name := DecodeName(GetText(Header.Name));
-
-    if Pax.TryGetValue('path', Value) then
-      Result.Name := Value;
-    if Pax.TryGetValue('size', Value) then
-      Result.Size := StrToInt64Def(Value, -1);
-    if Pax.TryGetValue('mtime', Value) then
-      UnixTime := StrToInt64Def(Value.Split(['.'])[0], 0);
-    if (Result.Size < 0) or (Result.Size > High(Int64) - Data.Position - TarBlockSize) then // no overflow when skipping it
-      raise EArchiveError.CreateRes(@SNotTar);
-    Result.ModifiedUtc := UnixToDateTime(LimitUnixTime(UnixTime), True);
-
-    case Header.TypeFlag of
-      TypeFile, TypeOldFile, TypeReserved:
-        if Result.Name.EndsWith('/') then Result.Kind := aekFolder // very old archives
-                                     else Result.Kind := aekFile;
-      TypeFolder:
-        Result.Kind := aekFolder;
-    else
-      Result.Kind := aekOther;
-    end;
-    for Value in Pax.Keys do
-      if Value.StartsWith('GNU.sparse.') then // only a part of the real file, in a special format
-        Result.Kind := aekOther;
-    if CharInSet(Header.TypeFlag, ['2'..'6']) then
-      Result.Size := 0; // these have no data, whatever the size says
-    Result.Name := NormalizeName(Result.Name);
-  end;
-
-var
-  Entry: TArchiveEntry;
-  EntryEnd: Int64;
-begin
-  Pax := nil;
-  Data := CreateDecompressStream(ASource);
-  try
-    Pax := TDictionary<string, string>.Create;
-    LongName := '';
-    while ReadHeader do
-      begin
-        CheckCancelled;
-        case Header.TypeFlag of
-          TypePax:
-            ReadPaxRecords(ReadText(GetNumber(Header.Size)), Pax);
-          TypeLongName:
-            LongName := RawByteString(PAnsiChar(ReadText(GetNumber(Header.Size)))); // ends with #0
-          TypeGlobalPax, TypeLongLink:
-            ReadText(GetNumber(Header.Size));
-        else
-          Entry := GetEntry;
-          LongName := '';
-          Pax.Clear;
-          EntryEnd := Data.Position + Entry.Size;
-          if (Entry.Name <> '') and not AHandler(Entry, Data) then Exit; // '' = the root folder itself
-          CopyData(Data, nil, EntryEnd - Data.Position + PaddingOf(Entry.Size));
-        end;
-      end;
-
-    // Read the rest too: checksums are at the end
-    repeat
-      CheckCancelled;
-    until Data.Read(FBuffer[0], Length(FBuffer)) <= 0;
-  finally
-    Data.Free;
-    Pax.Free;
-  end;
-end;
-
-procedure TCustomArchiveDecompressor.ReadEntries(ASource: TStream; out AEntries: TArray<TArchiveEntry>);
-var
-  Entries: TList<TArchiveEntry>;
-begin
-  Entries := TList<TArchiveEntry>.Create;
-  try
-    ReadArchive(ASource,
-      function(const AEntry: TArchiveEntry; AData: TStream): Boolean
-      begin
-        Entries.Add(AEntry);
-        Result := True;
-      end);
-    AEntries := Entries.ToArray;
-  finally
-    Entries.Free;
-  end;
-end;
-
-procedure TCustomArchiveDecompressor.ReadToFolder(ASource: TStream; const AFolder: string);
-var
-  Folder: string;
-begin
-  FSkipped := nil;
-  Folder := IncludeTrailingPathDelimiter(ExpandFileName(AFolder));
-  ForceDirectories(Folder);
-  ReadArchive(ASource,
-    function(const AEntry: TArchiveEntry; AData: TStream): Boolean
-    var
-      FileName: string;
-      Dest: TFileStream;
-      FileTime: TFileTime;
-      Time: Int64;
-      Complete: Boolean;
-    begin
-      Result := True;
-      if AEntry.Kind = aekOther then
-        begin
-          FSkipped := FSkipped + [AEntry.Name];
-          Exit;
-        end;
-
-      CheckName(AEntry.Name);
-      FileName := Folder + StringReplace(AEntry.Name, '/', '\', [rfReplaceAll]);
-      if AEntry.Kind = aekFolder then
-        begin
-          if not ForceDirectories(FileName) then
-            RaiseLastOSError;
-          Exit;
-        end;
-
-      if not ForceDirectories(ExtractFilePath(FileName)) then
-        RaiseLastOSError;
-      Complete := False;
-      Dest := TFileStream.Create(FileName, fmCreate);
-      try
-        CopyData(AData, Dest, AEntry.Size);
-        Time := DateTimeToUnix(AEntry.ModifiedUtc, True) * FileTimePerSecond + FileTimeUnixEpoch;
-        FileTime.dwLowDateTime := DWORD(Time and $FFFFFFFF);
-        FileTime.dwHighDateTime := DWORD(Time shr 32);
-        SetFileTime(Dest.Handle, nil, nil, @FileTime);
-        Complete := True;
-      finally
-        Dest.Free;
-        if not Complete then
-          SysUtils.DeleteFile(FileName);
-      end;
-    end);
-end;
-
-procedure TCustomArchiveDecompressor.ReadOneFile(ASource: TStream; const AName: string; ADest: TStream);
-var
-  Name: string;
-  Found: Boolean;
-begin
-  Name := NormalizeName(AName);
-  Found := False;
-  ReadArchive(ASource,
-    function(const AEntry: TArchiveEntry; AData: TStream): Boolean
-    begin
-      if (AEntry.Kind = aekFile) and AnsiSameText(AEntry.Name, Name) then
-        begin
-          CopyData(AData, ADest, AEntry.Size);
-          Found := True;
-        end;
-      Result := not Found;
-    end);
-  if not Found then
-    raise EArchiveError.CreateResFmt(@SNotFound, [AName]);
-end;
-
-function TCustomArchiveDecompressor.ListArchive(ASource: TStream; out AEntries: TArray<TArchiveEntry>): Boolean;
-var
-  Entries: TArray<TArchiveEntry>;
-begin
-  Result := DoRead(
-    procedure
-    begin
-      ReadEntries(ASource, Entries);
-    end);
-  AEntries := Entries;
-end;
-
 function TCustomArchiveDecompressor.ListArchive(const AArchiveName: string; out AEntries: TArray<TArchiveEntry>): Boolean;
 var
-  Entries: TArray<TArchiveEntry>;
+  Source: TFileStream;
 begin
-  Result := DoRead(
-    procedure
-    var
-      Source: TFileStream;
-    begin
-      Source := TFileStream.Create(AArchiveName, fmOpenRead or fmShareDenyWrite);
-      try
-        ReadEntries(Source, Entries);
-      finally
-        Source.Free;
-      end;
-    end);
-  AEntries := Entries;
+  Result := False;
+  AEntries := nil;
+  FLastError := '';
+  try
+    Source := TFileStream.Create(AArchiveName, fmOpenRead or fmShareDenyWrite);
+    try
+      ReadEntries(Source, AEntries);
+    finally
+      Source.Free;
+    end;
+    Result := True;
+  except
+    on E: Exception do
+      SetLastError(E);
+  end;
 end;
 
 function TCustomArchiveDecompressor.ExtractArchive(ASource: TStream; const AFolder: string): Boolean;
 begin
-  Result := DoRead(
-    procedure
-    begin
-      ReadToFolder(ASource, AFolder);
-    end);
+  Result := False;
+  FLastError := '';
+  try
+    ReadToFolder(ASource, AFolder);
+    Result := True;
+  except
+    on E: Exception do
+      SetLastError(E);
+  end;
 end;
 
 function TCustomArchiveDecompressor.ExtractArchive(const AArchiveName, AFolder: string): Boolean;
+var
+  Source: TFileStream;
 begin
-  Result := DoRead(
-    procedure
-    var
-      Source: TFileStream;
-    begin
-      Source := TFileStream.Create(AArchiveName, fmOpenRead or fmShareDenyWrite);
-      try
-        ReadToFolder(Source, AFolder);
-      finally
-        Source.Free;
-      end;
-    end);
+  Result := False;
+  FLastError := '';
+  try
+    Source := TFileStream.Create(AArchiveName, fmOpenRead or fmShareDenyWrite);
+    try
+      ReadToFolder(Source, AFolder);
+    finally
+      Source.Free;
+    end;
+    Result := True;
+  except
+    on E: Exception do
+      SetLastError(E);
+  end;
 end;
 
 function TCustomArchiveDecompressor.ExtractFile(ASource: TStream; const ANameInArchive: string; ADest: TStream): Boolean;
 begin
-  Result := DoRead(
-    procedure
-    begin
-      ReadOneFile(ASource, ANameInArchive, ADest);
-    end);
+  Result := False;
+  FLastError := '';
+  try
+    ReadOneFile(ASource, ANameInArchive, ADest);
+    Result := True;
+  except
+    on E: Exception do
+      SetLastError(E);
+  end;
 end;
 
 function TCustomArchiveDecompressor.ExtractFile(const AArchiveName, ANameInArchive: string; ADest: TStream): Boolean;
+var
+  Source: TFileStream;
 begin
-  Result := DoRead(
-    procedure
-    var
-      Source: TFileStream;
-    begin
-      Source := TFileStream.Create(AArchiveName, fmOpenRead or fmShareDenyWrite);
-      try
-        ReadOneFile(Source, ANameInArchive, ADest);
-      finally
-        Source.Free;
-      end;
-    end);
+  Result := False;
+  FLastError := '';
+  try
+    Source := TFileStream.Create(AArchiveName, fmOpenRead or fmShareDenyWrite);
+    try
+      ReadOneFile(Source, ANameInArchive, ADest);
+    finally
+      Source.Free;
+    end;
+    Result := True;
+  except
+    on E: Exception do
+      SetLastError(E);
+  end;
 end;
 
 end.

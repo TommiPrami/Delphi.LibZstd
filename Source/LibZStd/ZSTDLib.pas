@@ -12,21 +12,24 @@ unit ZSTDLib;
 
 { $DEFINE ZSTD_STATIC_LINKING}
 
+{$I CompressionPlatform.inc}
+
 interface
 
 uses
-  Windows, SysUtils;
+  {$IFDEF MSWINDOWS}Windows{$ELSE}DynLibs{$ENDIF}, SysUtils, SyncObjs, CompressionPlatform;
 
 {$Z4}
 
 {$IFDEF ZSTD_STATIC_LINKING}
 const
-  ZSTDDllName = 'libzstd.dll';
+  ZSTDDllName = {$IFDEF MSWINDOWS}'libzstd.dll'{$ELSE}'libzstd.so'{$ENDIF};
 {$ELSE}
 var
   // The DLL to use, with or without a path. Set it before anything else: the DLL is loaded on the first call, and only once.
   // Empty (default) = libzstd.dll beside the exe. If it isn't there, Windows searches for it, for example in PATH.
-  ZSTDDllName: UnicodeString;
+  // In Linux the file is libzstd.so.1
+  ZSTDDllName: string;
 {$ENDIF}
 
 // Loads the given DLL now, instead of on the first call. ADllName: path and file name, '' = the default, see ZSTDDllName.
@@ -1066,6 +1069,7 @@ end;
 resourcestring
   SDllNotLoaded = 'Could not load %s: %s';
   SDllNotValid  = '%s is not a zstd library';
+  SNoFunction   = '%s does not have the function %s';
   SDllInUse     = 'Could not use %s: the program already uses %s';
   SDllStatic    = 'Could not use %s: the program is linked to %s';
 
@@ -1145,8 +1149,9 @@ type
   TZSTD_sizeof_DDict = function(ddict: ZSTD_DDict): size_t; cdecl;
 
 var
-  ZSTDLock: TRTLCriticalSection;
+  ZSTDLock: TCriticalSection;
   ZSTD: HMODULE;
+  LoadError: string; // why ZSTD is still 0
 
   _ZSTD_versionNumber: TZSTD_versionNumber;
   _ZSTD_versionString: TZSTD_versionString;
@@ -1213,24 +1218,22 @@ var
   _ZSTD_sizeof_CDict: TZSTD_sizeof_CDict;
   _ZSTD_sizeof_DDict: TZSTD_sizeof_DDict;
 
-function DefaultDllName: string;
 const
-  FileName = 'libzstd.dll';
-begin
-  Result := ExtractFilePath(ParamStr(0)) + FileName;
-  if not FileExists(Result) then
-    Result := FileName;
-end;
+  DefaultFileName = {$IFDEF MSWINDOWS}'libzstd.dll'{$ELSE}'libzstd.so.1'{$ENDIF};
 
 procedure InitZSTD;
 begin
-  EnterCriticalSection(ZSTDLock);
+  ZSTDLock.Enter;
   try
     if ZSTD <> 0 then Exit;
     if ZSTDDllName = '' then
-      ZSTDDllName := DefaultDllName;
-    ZSTD := LoadLibraryW(PWideChar(ZSTDDllName));
-    if ZSTD = 0 then Exit;
+      ZSTDDllName := DefaultDllName(DefaultFileName);
+    ZSTD := LoadDll(ZSTDDllName);
+    if ZSTD = 0 then
+      begin
+        LoadError := LoadDllError;
+        Exit;
+      end;
 
     @_ZSTD_versionNumber                       := GetProcAddress(ZSTD, sZSTD_versionNumber);
     @_ZSTD_versionString                       := GetProcAddress(ZSTD, sZSTD_versionString);
@@ -1297,8 +1300,16 @@ begin
     @_ZSTD_sizeof_CDict                        := GetProcAddress(ZSTD, sZSTD_sizeof_CDict);
     @_ZSTD_sizeof_DDict                        := GetProcAddress(ZSTD, sZSTD_sizeof_DDict);
   finally
-    LeaveCriticalSection(ZSTDLock);
+    ZSTDLock.Leave;
   end;
+end;
+
+procedure RaiseMissing(const AFunctionName: string);
+begin
+  if ZSTD = 0 then
+    raise EOSError.CreateResFmt(@SDllNotLoaded, [ZSTDDllName, LoadError])
+  else
+    raise EOSError.CreateResFmt(@SNoFunction, [ZSTDDllName, AFunctionName]);
 end;
 
 procedure DoneZSTD;
@@ -1311,20 +1322,20 @@ var
   Module: HMODULE;
   Name: string;
 begin
-  EnterCriticalSection(ZSTDLock);
+  ZSTDLock.Enter;
   try
     Name := ADllName;
     if Name = '' then Name := ZSTDDllName;
-    if Name = '' then Name := DefaultDllName;
+    if Name = '' then Name := DefaultDllName(DefaultFileName);
 
-    Module := LoadLibraryW(PWideChar(Name)); // the same handle as before, if this DLL is already loaded
+    Module := LoadDll(Name); // the same handle as before, if this DLL is already loaded
     if Module = 0 then
-      raise Exception.CreateResFmt(@SDllNotLoaded, [Name, SysErrorMessage(GetLastError)]);
+      raise Exception.CreateResFmt(@SDllNotLoaded, [Name, LoadDllError]);
     try
       if GetProcAddress(Module, sZSTD_versionNumber) = nil then
         raise Exception.CreateResFmt(@SDllNotValid, [Name]);
       if (ZSTD <> 0) and (ZSTD <> Module) then
-        raise Exception.CreateResFmt(@SDllInUse, [Name, GetModuleName(ZSTD)]);
+        raise Exception.CreateResFmt(@SDllInUse, [Name, LoadedDllName(ZSTD, ZSTDDllName)]);
 
       if ZSTD = 0 then
         ZSTDDllName := Name;
@@ -1333,7 +1344,7 @@ begin
       FreeLibrary(Module); // InitZSTD loaded it too, so this only decreases the reference count
     end;
   finally
-    LeaveCriticalSection(ZSTDLock);
+    ZSTDLock.Leave;
   end;
 end;
 
@@ -1343,7 +1354,7 @@ begin
   if Assigned(@_ZSTD_versionNumber) then
     Result := _ZSTD_versionNumber
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_versionNumber); end;
 end;
 
 function ZSTD_versionString: PAnsiChar;
@@ -1352,7 +1363,7 @@ begin
   if Assigned(@_ZSTD_versionString) then
     Result := _ZSTD_versionString
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_versionString); end;
 end;
 
 function ZSTD_compress(dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t; compressionLevel: int): size_t;
@@ -1361,7 +1372,7 @@ begin
   if Assigned(@_ZSTD_compress) then
     Result := _ZSTD_compress(dst, dstCapacity, src, srcSize, compressionLevel)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compress); end;
 end;
 
 function ZSTD_decompress(dst: Pointer; dstCapacity: size_t; src: Pointer; compressedSize: size_t): size_t;
@@ -1370,7 +1381,7 @@ begin
   if Assigned(@_ZSTD_decompress) then
     Result := _ZSTD_decompress(dst, dstCapacity, src, compressedSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_decompress); end;
 end;
 
 function ZSTD_getFrameContentSize(src: Pointer; srcSize: size_t): Int64;
@@ -1379,7 +1390,7 @@ begin
   if Assigned(@_ZSTD_getFrameContentSize) then
     Result := _ZSTD_getFrameContentSize(src, srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_getFrameContentSize); end;
 end;
 
 function ZSTD_getDecompressedSize(src: Pointer; srcSize: size_t): Int64;
@@ -1388,7 +1399,7 @@ begin
   if Assigned(@_ZSTD_getDecompressedSize) then
     Result := _ZSTD_getDecompressedSize(src, srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_getDecompressedSize); end;
 end;
 
 function ZSTD_findFrameCompressedSize(src: Pointer; srcSize: size_t): size_t;
@@ -1397,7 +1408,7 @@ begin
   if Assigned(@_ZSTD_findFrameCompressedSize) then
     Result := _ZSTD_findFrameCompressedSize(src, srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_findFrameCompressedSize); end;
 end;
 
 function ZSTD_compressBound(srcSize: size_t): size_t;
@@ -1406,7 +1417,7 @@ begin
   if Assigned(@_ZSTD_compressBound) then
     Result := _ZSTD_compressBound(srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compressBound); end;
 end;
 
 function ZSTD_isError(code: size_t): unsigned;
@@ -1424,7 +1435,7 @@ begin
   if Assigned(@_ZSTD_getErrorName) then
     Result := _ZSTD_getErrorName(code)
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_getErrorName); end;
 end;
 
 function ZSTD_minCLevel: int;
@@ -1433,7 +1444,7 @@ begin
   if Assigned(@_ZSTD_minCLevel) then
     Result := _ZSTD_minCLevel
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_minCLevel); end;
 end;
 
 function ZSTD_maxCLevel: int;
@@ -1442,7 +1453,7 @@ begin
   if Assigned(@_ZSTD_maxCLevel) then
     Result := _ZSTD_maxCLevel
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_maxCLevel); end;
 end;
 
 function ZSTD_createCCtx: ZSTD_CCtx;
@@ -1451,7 +1462,7 @@ begin
   if Assigned(@_ZSTD_createCCtx) then
     Result := _ZSTD_createCCtx
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_createCCtx); end;
 end;
 
 function ZSTD_freeCCtx(cctx: ZSTD_CCtx): size_t;
@@ -1460,7 +1471,7 @@ begin
   if Assigned(@_ZSTD_freeCCtx) then
     Result := _ZSTD_freeCCtx(cctx)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_freeCCtx); end;
 end;
 
 function ZSTD_compressCCtx(ctx: ZSTD_CCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t; compressionLevel: int): size_t;
@@ -1469,7 +1480,7 @@ begin
   if Assigned(@_ZSTD_compressCCtx) then
     Result := _ZSTD_compressCCtx(ctx, dst, dstCapacity, src, srcSize, compressionLevel)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compressCCtx); end;
 end;
 
 function ZSTD_createDCtx: ZSTD_DCtx;
@@ -1478,7 +1489,7 @@ begin
   if Assigned(@_ZSTD_createDCtx) then
     Result := _ZSTD_createDCtx
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_createDCtx); end;
 end;
 
 function ZSTD_freeDCtx(dctx: ZSTD_DCtx): size_t;
@@ -1487,7 +1498,7 @@ begin
   if Assigned(@_ZSTD_freeDCtx) then
     Result := _ZSTD_freeDCtx(dctx)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_freeDCtx); end;
 end;
 
 function ZSTD_decompressDCtx(dctx: ZSTD_DCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t): size_t;
@@ -1496,7 +1507,7 @@ begin
   if Assigned(@_ZSTD_decompressDCtx) then
     Result := _ZSTD_decompressDCtx(dctx, dst, dstCapacity, src, srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_decompressDCtx); end;
 end;
 
 function ZSTD_cParam_getBounds(cParam: ZSTD_cParameter): ZSTD_bounds;
@@ -1505,7 +1516,7 @@ begin
   if Assigned(@_ZSTD_cParam_getBounds) then
     Result := _ZSTD_cParam_getBounds(cParam)
   else
-    begin Result.error := 0; Result.lowerBound := 0; Result.upperBound := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result.error := 0; Result.lowerBound := 0; Result.upperBound := 0; RaiseMissing(sZSTD_cParam_getBounds); end;
 end;
 
 function ZSTD_CCtx_setParameter(cctx: ZSTD_CCtx; param: ZSTD_cParameter; value: int): size_t;
@@ -1514,7 +1525,7 @@ begin
   if Assigned(@_ZSTD_CCtx_setParameter) then
     Result := _ZSTD_CCtx_setParameter(cctx, param, value)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CCtx_setParameter); end;
 end;
 
 function ZSTD_CCtx_setPledgedSrcSize(cctx: ZSTD_CCtx; pledgedSrcSize: Int64): size_t;
@@ -1523,7 +1534,7 @@ begin
   if Assigned(@_ZSTD_CCtx_setPledgedSrcSize) then
     Result := _ZSTD_CCtx_setPledgedSrcSize(cctx, pledgedSrcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CCtx_setPledgedSrcSize); end;
 end;
 
 function ZSTD_CCtx_reset(cctx: ZSTD_CCtx; reset: ZSTD_ResetDirective): size_t;
@@ -1532,7 +1543,7 @@ begin
   if Assigned(@_ZSTD_CCtx_reset) then
     Result := _ZSTD_CCtx_reset(cctx, reset)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CCtx_reset); end;
 end;
 
 function ZSTD_compress2(cctx: ZSTD_CCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t): size_t;
@@ -1541,7 +1552,7 @@ begin
   if Assigned(@_ZSTD_compress2) then
     Result := _ZSTD_compress2(cctx, dst, dstCapacity, src, srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compress2); end;
 end;
 
 function ZSTD_dParam_getBounds(dParam: ZSTD_dParameter): ZSTD_bounds;
@@ -1550,7 +1561,7 @@ begin
   if Assigned(@_ZSTD_dParam_getBounds) then
     Result := _ZSTD_dParam_getBounds(dParam)
   else
-    begin Result.error := 0; Result.lowerBound := 0; Result.upperBound := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result.error := 0; Result.lowerBound := 0; Result.upperBound := 0; RaiseMissing(sZSTD_dParam_getBounds); end;
 end;
 
 function ZSTD_DCtx_setParameter(dctx: ZSTD_DCtx; param: ZSTD_dParameter; value: int): size_t;
@@ -1559,7 +1570,7 @@ begin
   if Assigned(@_ZSTD_DCtx_setParameter) then
     Result := _ZSTD_DCtx_setParameter(dctx, param, value)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DCtx_setParameter); end;
 end;
 
 function ZSTD_DCtx_reset(dctx: ZSTD_DCtx; reset: ZSTD_ResetDirective): size_t;
@@ -1568,7 +1579,7 @@ begin
   if Assigned(@_ZSTD_DCtx_reset) then
     Result := _ZSTD_DCtx_reset(dctx, reset)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DCtx_reset); end;
 end;
 
 function ZSTD_createCStream: ZSTD_CStream;
@@ -1577,7 +1588,7 @@ begin
   if Assigned(@_ZSTD_createCStream) then
     Result := _ZSTD_createCStream
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_createCStream); end;
 end;
 
 function ZSTD_freeCStream(zcs: ZSTD_CStream): size_t;
@@ -1586,7 +1597,7 @@ begin
   if Assigned(@_ZSTD_freeCStream) then
     Result := _ZSTD_freeCStream(zcs)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_freeCStream); end;
 end;
 
 function ZSTD_compressStream2(cctx: ZSTD_CCtx; var output: ZSTD_outBuffer; var input: ZSTD_inBuffer; endOp: ZSTD_EndDirective): size_t;
@@ -1595,7 +1606,7 @@ begin
   if Assigned(@_ZSTD_compressStream2) then
     Result := _ZSTD_compressStream2(cctx, output, input, endOp)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compressStream2); end;
 end;
 
 function ZSTD_CStreamInSize: size_t;
@@ -1604,7 +1615,7 @@ begin
   if Assigned(@_ZSTD_CStreamInSize) then
     Result := _ZSTD_CStreamInSize
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CStreamInSize); end;
 end;
 
 function ZSTD_CStreamOutSize: size_t;
@@ -1613,7 +1624,7 @@ begin
   if Assigned(@_ZSTD_CStreamOutSize) then
     Result := _ZSTD_CStreamOutSize
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CStreamOutSize); end;
 end;
 
 function ZSTD_initCStream(zcs: ZSTD_CStream; compressionLevel: int): size_t;
@@ -1622,7 +1633,7 @@ begin
   if Assigned(@_ZSTD_initCStream) then
     Result := _ZSTD_initCStream(zcs, compressionLevel)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_initCStream); end;
 end;
 
 function ZSTD_compressStream(zcs: ZSTD_CStream; var output: ZSTD_outBuffer; var input: ZSTD_inBuffer): size_t;
@@ -1631,7 +1642,7 @@ begin
   if Assigned(@_ZSTD_compressStream) then
     Result := _ZSTD_compressStream(zcs, output, input)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compressStream); end;
 end;
 
 function ZSTD_flushStream(zcs: ZSTD_CStream; var output: ZSTD_outBuffer): size_t;
@@ -1640,7 +1651,7 @@ begin
   if Assigned(@_ZSTD_flushStream) then
     Result := _ZSTD_flushStream(zcs, output)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_flushStream); end;
 end;
 
 function ZSTD_endStream(zcs: ZSTD_CStream; var output: ZSTD_outBuffer): size_t;
@@ -1649,7 +1660,7 @@ begin
   if Assigned(@_ZSTD_endStream) then
     Result := _ZSTD_endStream(zcs, output)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_endStream); end;
 end;
 
 function ZSTD_createDStream: ZSTD_DStream;
@@ -1658,7 +1669,7 @@ begin
   if Assigned(@_ZSTD_createDStream) then
     Result := _ZSTD_createDStream
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_createDStream); end;
 end;
 
 function ZSTD_freeDStream(zds: ZSTD_DStream): size_t;
@@ -1667,7 +1678,7 @@ begin
   if Assigned(@_ZSTD_freeDStream) then
     Result := _ZSTD_freeDStream(zds)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_freeDStream); end;
 end;
 
 function ZSTD_initDStream(zds: ZSTD_DStream): size_t;
@@ -1676,7 +1687,7 @@ begin
   if Assigned(@_ZSTD_initDStream) then
     Result := _ZSTD_initDStream(zds)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_initDStream); end;
 end;
 
 function ZSTD_decompressStream(zds: ZSTD_DStream; var output: ZSTD_outBuffer; var input: ZSTD_inBuffer): size_t;
@@ -1685,7 +1696,7 @@ begin
   if Assigned(@_ZSTD_decompressStream) then
     Result := _ZSTD_decompressStream(zds, output, input)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_decompressStream); end;
 end;
 
 function ZSTD_DStreamInSize: size_t;
@@ -1694,7 +1705,7 @@ begin
   if Assigned(@_ZSTD_DStreamInSize) then
     Result := _ZSTD_DStreamInSize
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DStreamInSize); end;
 end;
 
 function ZSTD_DStreamOutSize: size_t;
@@ -1703,7 +1714,7 @@ begin
   if Assigned(@_ZSTD_DStreamOutSize) then
     Result := _ZSTD_DStreamOutSize
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DStreamOutSize); end;
 end;
 
 function ZSTD_compress_usingDict(ctx: ZSTD_CCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t; dict: Pointer; dictSize: size_t; compressionLevel: int): size_t;
@@ -1712,7 +1723,7 @@ begin
   if Assigned(@_ZSTD_compress_usingDict) then
     Result := _ZSTD_compress_usingDict(ctx, dst, dstCapacity, src, srcSize, dict, dictSize, compressionLevel)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compress_usingDict); end;
 end;
 
 function ZSTD_decompress_usingDict(dctx: ZSTD_DCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t; dict: Pointer; dictSize: size_t): size_t;
@@ -1721,7 +1732,7 @@ begin
   if Assigned(@_ZSTD_decompress_usingDict) then
     Result := _ZSTD_decompress_usingDict(dctx, dst, dstCapacity, src, srcSize, dict, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_decompress_usingDict); end;
 end;
 
 function ZSTD_createCDict(dictBuffer: Pointer; dictSize: size_t; compressionLevel: int): ZSTD_CDict;
@@ -1730,7 +1741,7 @@ begin
   if Assigned(@_ZSTD_createCDict) then
     Result := _ZSTD_createCDict(dictBuffer, dictSize, compressionLevel)
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_createCDict); end;
 end;
 
 function ZSTD_freeCDict(CDict: ZSTD_CDict): size_t;
@@ -1739,7 +1750,7 @@ begin
   if Assigned(@_ZSTD_freeCDict) then
     Result := _ZSTD_freeCDict(CDict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_freeCDict); end;
 end;
 
 function ZSTD_compress_usingCDict(cctx: ZSTD_CCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t; cdict: ZSTD_CDict): size_t;
@@ -1748,7 +1759,7 @@ begin
   if Assigned(@_ZSTD_compress_usingCDict) then
     Result := _ZSTD_compress_usingCDict(cctx, dst, dstCapacity, src, srcSize, cdict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_compress_usingCDict); end;
 end;
 
 function ZSTD_createDDict(dictBuffer: Pointer; dictSize: size_t): ZSTD_DDict;
@@ -1757,7 +1768,7 @@ begin
   if Assigned(@_ZSTD_createDDict) then
     Result := _ZSTD_createDDict(dictBuffer, dictSize)
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sZSTD_createDDict); end;
 end;
 
 function ZSTD_freeDDict(ddict: ZSTD_DDict): size_t;
@@ -1766,7 +1777,7 @@ begin
   if Assigned(@_ZSTD_freeDDict) then
     Result := _ZSTD_freeDDict(ddict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_freeDDict); end;
 end;
 
 function ZSTD_decompress_usingDDict(dctx: ZSTD_DCtx; dst: Pointer; dstCapacity: size_t; src: Pointer; srcSize: size_t; ddict: ZSTD_DDict): size_t;
@@ -1775,7 +1786,7 @@ begin
   if Assigned(@_ZSTD_decompress_usingDDict) then
     Result := _ZSTD_decompress_usingDDict(dctx, dst, dstCapacity, src, srcSize, ddict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_decompress_usingDDict); end;
 end;
 
 function ZSTD_getDictID_fromDict(dict: Pointer; dictSize: size_t): unsigned;
@@ -1784,7 +1795,7 @@ begin
   if Assigned(@_ZSTD_getDictID_fromDict) then
     Result := _ZSTD_getDictID_fromDict(dict, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_getDictID_fromDict); end;
 end;
 
 function ZSTD_getDictID_fromDDict(ddict: ZSTD_DDict): unsigned;
@@ -1793,7 +1804,7 @@ begin
   if Assigned(@_ZSTD_getDictID_fromDDict) then
     Result := _ZSTD_getDictID_fromDDict(ddict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_getDictID_fromDDict); end;
 end;
 
 function ZSTD_getDictID_fromFrame(src: Pointer; srcSize: size_t): unsigned;
@@ -1802,7 +1813,7 @@ begin
   if Assigned(@_ZSTD_getDictID_fromFrame) then
     Result := _ZSTD_getDictID_fromFrame(src, srcSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_getDictID_fromFrame); end;
 end;
 
 function ZSTD_CCtx_loadDictionary(cctx: ZSTD_CCtx; dict: Pointer; dictSize: size_t): size_t;
@@ -1811,7 +1822,7 @@ begin
   if Assigned(@_ZSTD_CCtx_loadDictionary) then
     Result := _ZSTD_CCtx_loadDictionary(cctx, dict, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CCtx_loadDictionary); end;
 end;
 
 function ZSTD_CCtx_refCDict(cctx: ZSTD_CCtx; cdict: ZSTD_CDict): size_t;
@@ -1820,7 +1831,7 @@ begin
   if Assigned(@_ZSTD_CCtx_refCDict) then
     Result := _ZSTD_CCtx_refCDict(cctx, cdict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CCtx_refCDict); end;
 end;
 
 function ZSTD_CCtx_refPrefix(cctx: ZSTD_CCtx; prefix: Pointer; prefixSize: size_t): size_t;
@@ -1829,7 +1840,7 @@ begin
   if Assigned(@_ZSTD_CCtx_refPrefix) then
     Result := _ZSTD_CCtx_refPrefix(cctx, prefix, prefixSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_CCtx_refPrefix); end;
 end;
 
 function ZSTD_DCtx_loadDictionary(dctx: ZSTD_DCtx; dict: Pointer; dictSize: size_t): size_t;
@@ -1838,7 +1849,7 @@ begin
   if Assigned(@_ZSTD_DCtx_loadDictionary) then
     Result := _ZSTD_DCtx_loadDictionary(dctx, dict, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DCtx_loadDictionary); end;
 end;
 
 function ZSTD_DCtx_refDDict(dctx: ZSTD_DCtx; ddict: ZSTD_DDict): size_t;
@@ -1847,7 +1858,7 @@ begin
   if Assigned(@_ZSTD_DCtx_refDDict) then
     Result := _ZSTD_DCtx_refDDict(dctx, ddict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DCtx_refDDict); end;
 end;
 
 function ZSTD_DCtx_refPrefix(dctx: ZSTD_DCtx; prefix: Pointer; prefixSize: size_t): size_t;
@@ -1856,7 +1867,7 @@ begin
   if Assigned(@_ZSTD_DCtx_refPrefix) then
     Result := _ZSTD_DCtx_refPrefix(dctx, prefix, prefixSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_DCtx_refPrefix); end;
 end;
 
 function ZSTD_sizeof_CCtx(cctx: ZSTD_CCtx): size_t;
@@ -1865,7 +1876,7 @@ begin
   if Assigned(@_ZSTD_sizeof_CCtx) then
     Result := _ZSTD_sizeof_CCtx(cctx)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_sizeof_CCtx); end;
 end;
 
 function ZSTD_sizeof_DCtx(dctx: ZSTD_DCtx): size_t;
@@ -1874,7 +1885,7 @@ begin
   if Assigned(@_ZSTD_sizeof_DCtx) then
     Result := _ZSTD_sizeof_DCtx(dctx)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_sizeof_DCtx); end;
 end;
 
 function ZSTD_sizeof_CStream(zcs: ZSTD_CStream ): size_t;
@@ -1883,7 +1894,7 @@ begin
   if Assigned(@_ZSTD_sizeof_CStream) then
     Result := _ZSTD_sizeof_CStream(zcs)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_sizeof_CStream); end;
 end;
 
 function ZSTD_sizeof_DStream(zds: ZSTD_DStream): size_t;
@@ -1892,7 +1903,7 @@ begin
   if Assigned(@_ZSTD_sizeof_DStream) then
     Result := _ZSTD_sizeof_DStream(zds)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_sizeof_DStream); end;
 end;
 
 function ZSTD_sizeof_CDict(cdict: ZSTD_CDict): size_t;
@@ -1901,7 +1912,7 @@ begin
   if Assigned(@_ZSTD_sizeof_CDict) then
     Result := _ZSTD_sizeof_CDict(cdict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_sizeof_CDict); end;
 end;
 
 function ZSTD_sizeof_DDict(ddict: ZSTD_DDict): size_t;
@@ -1910,16 +1921,16 @@ begin
   if Assigned(@_ZSTD_sizeof_DDict) then
     Result := _ZSTD_sizeof_DDict(ddict)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sZSTD_sizeof_DDict); end;
 end;
 
 initialization
-  InitializeCriticalSection(ZSTDLock);
+  ZSTDLock := TCriticalSection.Create;
   ZSTD := 0;
 
 finalization
   DoneZSTD;
-  DeleteCriticalSection(ZSTDLock);
+  ZSTDLock.Free;
 {$ENDIF}
 
 end.

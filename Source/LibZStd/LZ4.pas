@@ -1,9 +1,11 @@
 unit LZ4;
 
+{$I CompressionPlatform.inc}
+
 interface
 
 uses
-  Windows, Classes, SysUtils, LZ4Lib, CompressionBase, ArchiveBase;
+  Classes, SysUtils, LZ4Lib, CompressionPlatform, CompressionBase, ArchiveBase;
 
 type
   TLZ4CompressOptions = record
@@ -41,11 +43,11 @@ type
 //                   LZ4LastError holds the reason.
 // Safe to call from a background thread as long as the AIsCancelled callback is.
 function LZ4CompressStream(ASource, ADest: TStream; const AOption: TLZ4CompressOptions; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4CompressStream(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 
 // The same for data in memory: ASource points to ASourceSize bytes. These never raise exceptions either.
 // The compressed data is the same format, so it can also be decompressed with the functions above, and the other way round.
@@ -57,26 +59,26 @@ function LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
 //                   or 0 on failure. Fails if the result doesn't fit.
 //                   LZ4MaxCompressedSize tells how big the buffer must be, so that compressed data always fits.
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TLZ4CompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ALevel: Integer;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; const AOption: TLZ4CompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; ALevel: Integer;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AOption: TLZ4CompressOptions; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  out ADestSize: NativeInt; const AOption: TLZ4CompressOptions; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; ALevel: Integer; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  out ADestSize: NativeInt; ALevel: Integer; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 
 // ASource must have whole compressed data: anything missing from the end, or extra after it, is an error.
 // A few bytes can decompress to gigabytes. If the data isn't from a trusted source, use your own buffer: it sets the limit.
 function LZ4DecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4DecompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 function LZ4DecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean> = nil): Boolean; overload;
+  out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc = nil): Boolean; overload;
 
 // The most bytes that ASourceSize bytes can take when compressed. 0 = failed, see LZ4LastError.
 function LZ4MaxCompressedSize(ASourceSize: NativeInt): NativeInt;
@@ -150,7 +152,7 @@ begin
 end;
 
 function LZ4CompressStream(ASource, ADest: TStream; const AOption: TLZ4CompressOptions; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GLZ4LastError.Clear;
   try
@@ -162,7 +164,7 @@ begin
 end;
 
 function LZ4CompressStream(ASource, ADest: TStream; ALevel: Integer; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TLZ4CompressOptions;
 begin
@@ -172,7 +174,7 @@ begin
 end;
 
 function LZ4DecompressStream(ASource, ADest: TStream; ACount: Int64 = 0;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GLZ4LastError.Clear;
   try
@@ -188,7 +190,7 @@ end;
 //**************************************************************************************************
 
 function DoCompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TLZ4CompressOptions;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 var
   Options: TLZ4CompressOptions;
 begin
@@ -200,7 +202,7 @@ begin
 end;
 
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; const AOption: TLZ4CompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GLZ4LastError.Clear;
   try
@@ -212,7 +214,7 @@ begin
 end;
 
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream; ALevel: Integer;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TLZ4CompressOptions;
 begin
@@ -222,7 +224,7 @@ begin
 end;
 
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; const AOption: TLZ4CompressOptions;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Dest: TResultStream;
 begin
@@ -243,7 +245,7 @@ begin
 end;
 
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes; ALevel: Integer;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TLZ4CompressOptions;
 begin
@@ -253,7 +255,7 @@ begin
 end;
 
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AOption: TLZ4CompressOptions; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  out ADestSize: NativeInt; const AOption: TLZ4CompressOptions; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Dest: TBufferStream;
 begin
@@ -275,7 +277,7 @@ begin
 end;
 
 function LZ4CompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; ALevel: Integer; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  out ADestSize: NativeInt; ALevel: Integer; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Options: TLZ4CompressOptions;
 begin
@@ -285,7 +287,7 @@ begin
 end;
 
 function LZ4DecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GLZ4LastError.Clear;
   try
@@ -297,7 +299,7 @@ begin
 end;
 
 function LZ4DecompressMemory(ASource: Pointer; ASourceSize: NativeInt; var ADest: TBytes;
-  const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 var
   Dest: TResultStream;
 begin
@@ -318,7 +320,7 @@ begin
 end;
 
 function LZ4DecompressMemory(ASource: Pointer; ASourceSize: NativeInt; ADest: Pointer; ADestCapacity: NativeInt;
-  out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean> = nil): Boolean;
+  out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc = nil): Boolean;
 begin
   GLZ4LastError.Clear;
   try
@@ -342,7 +344,7 @@ begin
     if ASourceSize < 0 then
       raise EArgumentException.CreateRes(@SInvalidMemory);
     // The options that add the most extra data
-    ZeroMemory(@Preferences, SizeOf(Preferences));
+    FillChar(Preferences, SizeOf(Preferences), 0);
     Preferences.frameInfo.blockSizeID := LZ4F_max64KB;
     Preferences.frameInfo.contentChecksumFlag := LZ4F_contentChecksumEnabled;
     Preferences.frameInfo.blockChecksumFlag := LZ4F_blockChecksumEnabled;
@@ -362,7 +364,7 @@ end;
 
 procedure TLZ4CompressOptions.Init;
 begin
-  ZeroMemory(@Self, SizeOf(Self));
+  FillChar(Self, SizeOf(Self), 0);
   ContentChecksum := True;
   BlockChecksum := True;
 end;
@@ -400,7 +402,7 @@ begin
   if LZ4_versionNumber < FirstVersionWithWorkers then
     Result := 0
   else
-    Result := {$IFDEF WIN64}1024{$ELSE}128{$ENDIF};
+    Result := {$IF SizeOf(Pointer) = 8}1024{$ELSE}128{$IFEND};
 end;
 
 procedure TLZ4CompressOptions.Check;
@@ -456,7 +458,7 @@ const
 var
   Preferences: LZ4F_preferences_t;
 begin
-  ZeroMemory(@Preferences, SizeOf(Preferences));
+  FillChar(Preferences, SizeOf(Preferences), 0);
   Preferences.compressionLevel := FOptions.CompressionLevel;
   if (FOptions.BlockSize = 0) or (FOptions.BlockSize > BlockSize1MB) then
     Preferences.frameInfo.blockSizeID := LZ4F_max4MB

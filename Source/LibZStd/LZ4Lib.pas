@@ -60,21 +60,24 @@ unit LZ4Lib;
 
 { $DEFINE LZ4_STATIC_LINKING}
 
+{$I CompressionPlatform.inc}
+
 interface
 
 uses
-  Windows, SysUtils;
+  {$IFDEF MSWINDOWS}Windows{$ELSE}DynLibs{$ENDIF}, SysUtils, SyncObjs, CompressionPlatform;
 
 {$Z4}
 
 {$IFDEF LZ4_STATIC_LINKING}
 const
-  LZ4DllName = 'liblz4.dll';
+  LZ4DllName = {$IFDEF MSWINDOWS}'liblz4.dll'{$ELSE}'liblz4.so'{$ENDIF};
 {$ELSE}
 var
   // The DLL to use, with or without a path. Set it before anything else: the DLL is loaded on the first call, and only once.
   // Empty (default) = liblz4.dll beside the exe. If it isn't there, Windows searches for it, for example in PATH.
-  LZ4DllName: UnicodeString;
+  // In Linux the file is liblz4.so.1
+  LZ4DllName: string;
 {$ENDIF}
 
 // Loads the given DLL now, instead of on the first call. ADllName: path and file name, '' = the default, see LZ4DllName.
@@ -1013,6 +1016,7 @@ end;
 resourcestring
   SDllNotLoaded = 'Could not load %s: %s';
   SDllNotValid  = '%s is not a LZ4 library';
+  SNoFunction   = '%s does not have the function %s';
   SDllInUse     = 'Could not use %s: the program already uses %s';
   SDllStatic    = 'Could not use %s: the program is linked to %s';
 
@@ -1082,8 +1086,9 @@ type
   TLZ4F_resetDecompressionContext = procedure(dctx: LZ4F_dctx); cdecl;
 
 var
-  LZ4Lock: TRTLCriticalSection;
+  LZ4Lock: TCriticalSection;
   LZ4: HMODULE;
+  LoadError: string; // why LZ4 is still 0
 
   _LZ4_versionNumber: TLZ4_versionNumber;
   _LZ4_versionString: TLZ4_versionString;
@@ -1139,24 +1144,22 @@ var
   _LZ4F_decompress: TLZ4F_decompress;
   _LZ4F_resetDecompressionContext: TLZ4F_resetDecompressionContext;
 
-function DefaultDllName: string;
 const
-  FileName = 'liblz4.dll';
-begin
-  Result := ExtractFilePath(ParamStr(0)) + FileName;
-  if not FileExists(Result) then
-    Result := FileName;
-end;
+  DefaultFileName = {$IFDEF MSWINDOWS}'liblz4.dll'{$ELSE}'liblz4.so.1'{$ENDIF};
 
 procedure InitLZ4;
 begin
-  EnterCriticalSection(LZ4Lock);
+  LZ4Lock.Enter;
   try
     if LZ4 <> 0 then Exit;
     if LZ4DllName = '' then
-      LZ4DllName := DefaultDllName;
-    LZ4 := LoadLibraryW(PWideChar(LZ4DllName));
-    if LZ4 = 0 then Exit;
+      LZ4DllName := DefaultDllName(DefaultFileName);
+    LZ4 := LoadDll(LZ4DllName);
+    if LZ4 = 0 then
+      begin
+        LoadError := LoadDllError;
+        Exit;
+      end;
 
     @_LZ4_versionNumber                 := GetProcAddress(LZ4, sLZ4_versionNumber);
     @_LZ4_versionString                 := GetProcAddress(LZ4, sLZ4_versionString);
@@ -1213,8 +1216,16 @@ begin
     @_LZ4F_decompress                   := GetProcAddress(LZ4, sLZ4F_decompress);
     @_LZ4F_resetDecompressionContext    := GetProcAddress(LZ4, sLZ4F_resetDecompressionContext);
   finally
-    LeaveCriticalSection(LZ4Lock);
+    LZ4Lock.Leave;
   end;
+end;
+
+procedure RaiseMissing(const AFunctionName: string);
+begin
+  if LZ4 = 0 then
+    raise EOSError.CreateResFmt(@SDllNotLoaded, [LZ4DllName, LoadError])
+  else
+    raise EOSError.CreateResFmt(@SNoFunction, [LZ4DllName, AFunctionName]);
 end;
 
 procedure DoneLZ4;
@@ -1227,20 +1238,20 @@ var
   Module: HMODULE;
   Name: string;
 begin
-  EnterCriticalSection(LZ4Lock);
+  LZ4Lock.Enter;
   try
     Name := ADllName;
     if Name = '' then Name := LZ4DllName;
-    if Name = '' then Name := DefaultDllName;
+    if Name = '' then Name := DefaultDllName(DefaultFileName);
 
-    Module := LoadLibraryW(PWideChar(Name)); // the same handle as before, if this DLL is already loaded
+    Module := LoadDll(Name); // the same handle as before, if this DLL is already loaded
     if Module = 0 then
-      raise Exception.CreateResFmt(@SDllNotLoaded, [Name, SysErrorMessage(GetLastError)]);
+      raise Exception.CreateResFmt(@SDllNotLoaded, [Name, LoadDllError]);
     try
       if GetProcAddress(Module, sLZ4_versionNumber) = nil then
         raise Exception.CreateResFmt(@SDllNotValid, [Name]);
       if (LZ4 <> 0) and (LZ4 <> Module) then
-        raise Exception.CreateResFmt(@SDllInUse, [Name, GetModuleName(LZ4)]);
+        raise Exception.CreateResFmt(@SDllInUse, [Name, LoadedDllName(LZ4, LZ4DllName)]);
 
       if LZ4 = 0 then
         LZ4DllName := Name;
@@ -1249,7 +1260,7 @@ begin
       FreeLibrary(Module); // InitLZ4 loaded it too, so this only decreases the reference count
     end;
   finally
-    LeaveCriticalSection(LZ4Lock);
+    LZ4Lock.Leave;
   end;
 end;
 
@@ -1259,7 +1270,7 @@ begin
   if Assigned(@_LZ4_versionNumber) then
     Result := _LZ4_versionNumber
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_versionNumber); end;
 end;
 
 function LZ4_versionString: PAnsiChar;
@@ -1268,7 +1279,7 @@ begin
   if Assigned(@_LZ4_versionString) then
     Result := _LZ4_versionString
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sLZ4_versionString); end;
 end;
 
 function LZ4_compress_default(src, dst: Pointer; srcSize, dstCapacity: int): int;
@@ -1277,7 +1288,7 @@ begin
   if Assigned(@_LZ4_compress_default) then
     Result := _LZ4_compress_default(src, dst, srcSize, dstCapacity)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_default); end;
 end;
 
 function LZ4_decompress_safe(src, dst: Pointer; compressedSize, dstCapacity: int): int;
@@ -1286,7 +1297,7 @@ begin
   if Assigned(@_LZ4_decompress_safe) then
     Result := _LZ4_decompress_safe(src, dst, compressedSize, dstCapacity)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_safe); end;
 end;
 
 function LZ4_compressBound(inputSize: int): int;
@@ -1295,7 +1306,7 @@ begin
   if Assigned(@_LZ4_compressBound) then
     Result := _LZ4_compressBound(inputSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compressBound); end;
 end;
 
 function LZ4_compress_fast(src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int;
@@ -1304,7 +1315,7 @@ begin
   if Assigned(@_LZ4_compress_fast) then
     Result := _LZ4_compress_fast(src, dst, srcSize, dstCapacity, acceleration)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_fast); end;
 end;
 
 function LZ4_sizeofState: int;
@@ -1313,7 +1324,7 @@ begin
   if Assigned(@_LZ4_sizeofState) then
     Result := _LZ4_sizeofState
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_sizeofState); end;
 end;
 
 function LZ4_compress_fast_extState(state, src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int;
@@ -1322,7 +1333,7 @@ begin
   if Assigned(@_LZ4_compress_fast_extState) then
     Result := _LZ4_compress_fast_extState(state, src, dst, srcSize, dstCapacity, acceleration)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_fast_extState); end;
 end;
 
 function LZ4_compress_destSize(src, dst: Pointer; var srcSizePtr: int; targetDstSize: int): int;
@@ -1331,7 +1342,7 @@ begin
   if Assigned(@_LZ4_compress_destSize) then
     Result := _LZ4_compress_destSize(src, dst, srcSizePtr, targetDstSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_destSize); end;
 end;
 
 function LZ4_decompress_fast(src, dst: Pointer; originalSize: int): int;
@@ -1340,7 +1351,7 @@ begin
   if Assigned(@_LZ4_decompress_fast) then
     Result := _LZ4_decompress_fast(src, dst, originalSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_fast); end;
 end;
 
 function LZ4_decompress_safe_partial(src, dst: Pointer; srcSize, targetOutputSize, dstCapacity: int): int;
@@ -1349,7 +1360,7 @@ begin
   if Assigned(@_LZ4_decompress_safe_partial) then
     Result := _LZ4_decompress_safe_partial(src, dst, srcSize, targetOutputSize, dstCapacity)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_safe_partial); end;
 end;
 
 function LZ4_createStream: LZ4_stream_t;
@@ -1358,7 +1369,7 @@ begin
   if Assigned(@_LZ4_createStream) then
     Result := _LZ4_createStream
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sLZ4_createStream); end;
 end;
 
 function LZ4_freeStream(streamPtr: LZ4_stream_t): int;
@@ -1367,7 +1378,7 @@ begin
   if Assigned(@_LZ4_freeStream) then
     Result := _LZ4_freeStream(streamPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_freeStream); end;
 end;
 
 procedure LZ4_resetStream(streamPtr: LZ4_stream_t);
@@ -1376,7 +1387,7 @@ begin
   if Assigned(@_LZ4_resetStream) then
     _LZ4_resetStream(streamPtr)
   else
-    begin RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin RaiseMissing(sLZ4_resetStream); end;
 end;
 
 function LZ4_loadDict(streamPtr: LZ4_stream_t; dictionary: Pointer; dictSize: int): int;
@@ -1385,7 +1396,7 @@ begin
   if Assigned(@_LZ4_loadDict) then
     Result := _LZ4_loadDict(streamPtr, dictionary, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_loadDict); end;
 end;
 
 function LZ4_compress_fast_continue(streamPtr: LZ4_stream_t; src, dst: Pointer; srcSize, dstCapacity, acceleration: int): int;
@@ -1394,7 +1405,7 @@ begin
   if Assigned(@_LZ4_compress_fast_continue) then
     Result := _LZ4_compress_fast_continue(streamPtr, src, dst, srcSize, dstCapacity, acceleration)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_fast_continue); end;
 end;
 
 function LZ4_saveDict(streamPtr: LZ4_stream_t; safeBuffer: Pointer; dictSize: int): int;
@@ -1403,7 +1414,7 @@ begin
   if Assigned(@_LZ4_saveDict) then
     Result := _LZ4_saveDict(streamPtr, safeBuffer, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_saveDict); end;
 end;
 
 function LZ4_createStreamDecode: LZ4_streamDecode_t;
@@ -1412,7 +1423,7 @@ begin
   if Assigned(@_LZ4_createStreamDecode) then
     Result := _LZ4_createStreamDecode
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sLZ4_createStreamDecode); end;
 end;
 
 function LZ4_freeStreamDecode(LZ4_stream: LZ4_streamDecode_t): int;
@@ -1421,7 +1432,7 @@ begin
   if Assigned(@_LZ4_freeStreamDecode) then
     Result := _LZ4_freeStreamDecode(LZ4_stream)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_freeStreamDecode); end;
 end;
 
 function LZ4_setStreamDecode(LZ4_streamDecode: LZ4_streamDecode_t; dictionary: Pointer; dictSize: int): int;
@@ -1430,7 +1441,7 @@ begin
   if Assigned(@_LZ4_setStreamDecode) then
     Result := _LZ4_setStreamDecode(LZ4_streamDecode, dictionary, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_setStreamDecode); end;
 end;
 
 function LZ4_decoderRingBufferSize(maxBlockSize: int): int;
@@ -1439,7 +1450,7 @@ begin
   if Assigned(@_LZ4_decoderRingBufferSize) then
     Result := _LZ4_decoderRingBufferSize(maxBlockSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decoderRingBufferSize); end;
 end;
 
 function LZ4_decompress_safe_continue(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; srcSize, dstCapacity: int): int;
@@ -1448,7 +1459,7 @@ begin
   if Assigned(@_LZ4_decompress_safe_continue) then
     Result := _LZ4_decompress_safe_continue(LZ4_streamDecode, src, dst, srcSize, dstCapacity)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_safe_continue); end;
 end;
 
 function LZ4_decompress_fast_continue(LZ4_streamDecode: LZ4_streamDecode_t; src, dst: Pointer; originalSize: int): int;
@@ -1457,7 +1468,7 @@ begin
   if Assigned(@_LZ4_decompress_fast_continue) then
     Result := _LZ4_decompress_fast_continue(LZ4_streamDecode, src, dst, originalSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_fast_continue); end;
 end;
 
 function LZ4_decompress_safe_usingDict(src, dst: Pointer; srcSize, dstCapcity: int; dictStart: Pointer; dictSize: int): int;
@@ -1466,7 +1477,7 @@ begin
   if Assigned(@_LZ4_decompress_safe_usingDict) then
     Result := _LZ4_decompress_safe_usingDict(src, dst, srcSize, dstCapcity, dictStart, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_safe_usingDict); end;
 end;
 
 function LZ4_decompress_fast_usingDict(src, dst: Pointer; originalSize: int; dictStart: Pointer; dictSize: int): int;
@@ -1475,7 +1486,7 @@ begin
   if Assigned(@_LZ4_decompress_fast_usingDict) then
     Result := _LZ4_decompress_fast_usingDict(src, dst, originalSize, dictStart, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_decompress_fast_usingDict); end;
 end;
 
 function LZ4_compress_HC(src, dst: Pointer; srcSize, dstCapacity, compressionLevel: int): int;
@@ -1484,7 +1495,7 @@ begin
   if Assigned(@_LZ4_compress_HC) then
     Result := _LZ4_compress_HC(src, dst, srcSize, dstCapacity, compressionLevel)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_HC); end;
 end;
 
 function LZ4_sizeofStateHC: int;
@@ -1493,7 +1504,7 @@ begin
   if Assigned(@_LZ4_sizeofStateHC) then
     Result := _LZ4_sizeofStateHC
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_sizeofStateHC); end;
 end;
 
 function LZ4_compress_HC_extStateHC(state, src, dst: Pointer; srcSize, maxDstSize, compressionLevel: int): int;
@@ -1502,7 +1513,7 @@ begin
   if Assigned(@_LZ4_compress_HC_extStateHC) then
     Result := _LZ4_compress_HC_extStateHC(state, src, dst, srcSize, maxDstSize, compressionLevel)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_HC_extStateHC); end;
 end;
 
 function LZ4_createStreamHC: LZ4_streamHC_t;
@@ -1511,7 +1522,7 @@ begin
   if Assigned(@_LZ4_createStreamHC) then
     Result := _LZ4_createStreamHC
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sLZ4_createStreamHC); end;
 end;
 
 function LZ4_freeStreamHC(streamHCPtr: LZ4_streamHC_t): int;
@@ -1520,7 +1531,7 @@ begin
   if Assigned(@_LZ4_freeStreamHC) then
     Result := _LZ4_freeStreamHC(streamHCPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_freeStreamHC); end;
 end;
 
 procedure LZ4_resetStreamHC(streamHCPtr: LZ4_streamHC_t; compressionLevel: int);
@@ -1529,7 +1540,7 @@ begin
   if Assigned(@_LZ4_resetStreamHC) then
     _LZ4_resetStreamHC(streamHCPtr, compressionLevel)
   else
-    begin RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin RaiseMissing(sLZ4_resetStreamHC); end;
 end;
 
 function LZ4_loadDictHC(streamHCPtr: LZ4_streamHC_t; dictionary: Pointer; dictSize: int): int;
@@ -1538,7 +1549,7 @@ begin
   if Assigned(@_LZ4_loadDictHC) then
     Result := _LZ4_loadDictHC(streamHCPtr, dictionary, dictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_loadDictHC); end;
 end;
 
 function LZ4_compress_HC_continue(streamHCPtr: LZ4_streamHC_t; src, dst: Pointer; srcSize, maxDstSize: int): int;
@@ -1547,7 +1558,7 @@ begin
   if Assigned(@_LZ4_compress_HC_continue) then
     Result := _LZ4_compress_HC_continue(streamHCPtr, src, dst, srcSize, maxDstSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_compress_HC_continue); end;
 end;
 
 function LZ4_saveDictHC(streamHCPtr: LZ4_streamHC_t; safeBuffer: Pointer; maxDictSize: int): int;
@@ -1556,7 +1567,7 @@ begin
   if Assigned(@_LZ4_saveDictHC) then
     Result := _LZ4_saveDictHC(streamHCPtr, safeBuffer, maxDictSize)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4_saveDictHC); end;
 end;
 
 function LZ4F_isError(code: LZ4F_errorCode_t): unsigned;
@@ -1565,7 +1576,7 @@ begin
   if Assigned(@_LZ4F_isError) then
     Result := _LZ4F_isError(code)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_isError); end;
 end;
 
 function LZ4F_getErrorName(code: LZ4F_errorCode_t): PAnsiChar;
@@ -1574,7 +1585,7 @@ begin
   if Assigned(@_LZ4F_getErrorName) then
     Result := _LZ4F_getErrorName(code)
   else
-    begin Result := nil; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := nil; RaiseMissing(sLZ4F_getErrorName); end;
 end;
 
 function LZ4F_compressionLevel_max: int;
@@ -1583,7 +1594,7 @@ begin
   if Assigned(@_LZ4F_compressionLevel_max) then
     Result := _LZ4F_compressionLevel_max
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressionLevel_max); end;
 end;
 
 function LZ4F_compressFrameBound(srcSize: size_t; preferencesPtr: PLZ4F_preferences_t): size_t;
@@ -1592,7 +1603,7 @@ begin
   if Assigned(@_LZ4F_compressFrameBound) then
     Result := _LZ4F_compressFrameBound(srcSize, preferencesPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressFrameBound); end;
 end;
 
 function LZ4F_compressFrame(dstBuffer: Pointer; dstCapacity: size_t; srcBuffer: Pointer; srcSize: size_t; const preferencesPtr: LZ4F_preferences_t): size_t;
@@ -1601,7 +1612,7 @@ begin
   if Assigned(@_LZ4F_compressFrame) then
     Result := _LZ4F_compressFrame(dstBuffer, dstCapacity, srcBuffer, srcSize, preferencesPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressFrame); end;
 end;
 
 function LZ4F_getVersion: unsigned;
@@ -1610,7 +1621,7 @@ begin
   if Assigned(@_LZ4F_getVersion) then
     Result := _LZ4F_getVersion
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_getVersion); end;
 end;
 
 function LZ4F_createCompressionContext(out cctxPtr: LZ4F_cctx; version: unsigned): LZ4F_errorCode_t;
@@ -1619,7 +1630,7 @@ begin
   if Assigned(@_LZ4F_createCompressionContext) then
     Result := _LZ4F_createCompressionContext(cctxPtr, version)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_createCompressionContext); end;
 end;
 
 function LZ4F_freeCompressionContext(cctx: LZ4F_cctx): LZ4F_errorCode_t;
@@ -1628,7 +1639,7 @@ begin
   if Assigned(@_LZ4F_freeCompressionContext) then
     Result := _LZ4F_freeCompressionContext(cctx)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_freeCompressionContext); end;
 end;
 
 function LZ4F_compressBegin(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; prefsPtr: PLZ4F_preferences_t): size_t;
@@ -1637,7 +1648,7 @@ begin
   if Assigned(@_LZ4F_compressBegin) then
     Result := _LZ4F_compressBegin(cctx, dstBuffer, dstCapacity, prefsPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressBegin); end;
 end;
 
 function LZ4F_compressBound(srcSize: size_t; prefsPtr: PLZ4F_preferences_t): size_t;
@@ -1646,7 +1657,7 @@ begin
   if Assigned(@_LZ4F_compressBound) then
     Result := _LZ4F_compressBound(srcSize, prefsPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressBound); end;
 end;
 
 function LZ4F_compressUpdate(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; srcBuffer: Pointer; srcSize: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t;
@@ -1655,7 +1666,7 @@ begin
   if Assigned(@_LZ4F_compressUpdate) then
     Result := _LZ4F_compressUpdate(cctx, dstBuffer, dstCapacity, srcBuffer, srcSize, cOptPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressUpdate); end;
 end;
 
 function LZ4F_flush(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t;
@@ -1664,7 +1675,7 @@ begin
   if Assigned(@_LZ4F_flush) then
     Result := _LZ4F_flush(cctx, dstBuffer, dstCapacity, cOptPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_flush); end;
 end;
 
 function LZ4F_compressEnd(cctx: LZ4F_cctx; dstBuffer: Pointer; dstCapacity: size_t; cOptPtr: PLZ4F_compressOptions_t): size_t;
@@ -1673,7 +1684,7 @@ begin
   if Assigned(@_LZ4F_compressEnd) then
     Result := _LZ4F_compressEnd(cctx, dstBuffer, dstCapacity, cOptPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_compressEnd); end;
 end;
 
 function LZ4F_createDecompressionContext(out dctxPtr: LZ4F_dctx; version: unsigned): LZ4F_errorCode_t;
@@ -1682,7 +1693,7 @@ begin
   if Assigned(@_LZ4F_createDecompressionContext) then
     Result := _LZ4F_createDecompressionContext(dctxPtr, version)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_createDecompressionContext); end;
 end;
 
 function LZ4F_freeDecompressionContext(dctx: LZ4F_dctx): LZ4F_errorCode_t;
@@ -1691,7 +1702,7 @@ begin
   if Assigned(@_LZ4F_freeDecompressionContext) then
     Result := _LZ4F_freeDecompressionContext(dctx)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_freeDecompressionContext); end;
 end;
 
 function LZ4F_getFrameInfo(dctx: LZ4F_dctx; out frameInfoPtr: LZ4F_frameInfo_t; srcBuffer: Pointer; out srcSizePtr: size_t): size_t;
@@ -1700,7 +1711,7 @@ begin
   if Assigned(@_LZ4F_getFrameInfo) then
     Result := _LZ4F_getFrameInfo(dctx, frameInfoPtr, srcBuffer, srcSizePtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_getFrameInfo); end;
 end;
 
 function LZ4F_decompress(dctx: LZ4F_dctx; dstBuffer: Pointer; var dstSizePtr: size_t; srcBuffer: Pointer; var srcSizePtr: size_t; dOptPtr: PLZ4F_decompressOptions_t): size_t;
@@ -1709,7 +1720,7 @@ begin
   if Assigned(@_LZ4F_decompress) then
     Result := _LZ4F_decompress(dctx, dstBuffer, dstSizePtr, srcBuffer, srcSizePtr, dOptPtr)
   else
-    begin Result := 0; RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin Result := 0; RaiseMissing(sLZ4F_decompress); end;
 end;
 
 procedure LZ4F_resetDecompressionContext(dctx: LZ4F_dctx);
@@ -1718,16 +1729,16 @@ begin
   if Assigned(@_LZ4F_resetDecompressionContext) then
     _LZ4F_resetDecompressionContext(dctx)
   else
-    begin RaiseLastOSError(ERROR_PROC_NOT_FOUND); end;
+    begin RaiseMissing(sLZ4F_resetDecompressionContext); end;
 end;
 
 initialization
-  InitializeCriticalSection(LZ4Lock);
+  LZ4Lock := TCriticalSection.Create;
   LZ4 := 0;
 
 finalization
   DoneLZ4;
-  DeleteCriticalSection(LZ4Lock);
+  LZ4Lock.Free;
 {$ENDIF}
 
 end.

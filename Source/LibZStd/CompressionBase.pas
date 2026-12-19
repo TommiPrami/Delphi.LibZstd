@@ -2,10 +2,12 @@ unit CompressionBase;
 
 // Everything that the streams and functions of all formats have in common. Units ZSTD and LZ4 add only what their DLL needs.
 
+{$I CompressionPlatform.inc}
+
 interface
 
 uses
-  Windows, Classes, SysUtils;
+  Classes, SysUtils, CompressionPlatform;
 
 const
   CopyBufferSize = 64 * 1024; // AIsCancelled is called between chunks of this size
@@ -87,7 +89,7 @@ type
   // Collects the result to a byte array
   TResultStream = class(TBytesStream)
   protected
-    function Realloc(var ANewCapacity: NativeInt): Pointer; override;
+    function Realloc(var ANewCapacity: TStreamCapacity): Pointer; override;
   public
     procedure MoveTo(var ADest: TBytes); // without copying. The stream is empty after it.
   end;
@@ -127,19 +129,19 @@ procedure CheckParameter(const AName: string; AValue, AMin, AMax: Integer);
 
 // ACount: how many bytes are read from ASource, 0 = everything to its end
 function CompressFromStream(ACompressor: TFrameCompressStream; ASource: TStream; ACount: Int64;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 function CompressFromMemory(ACompressor: TFrameCompressStream; ASource: Pointer; ASourceSize: NativeInt;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 
 // ACount: how many bytes are written to ADest, 0 = everything
 function DecompressToStream(ADecompressor: TFrameDecompressStream; ADest: TStream; ACount: Int64;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 
 // These read straight from the memory, so create ADecompressor without a source (nil)
 function DecompressMemoryToStream(ADecompressor: TFrameDecompressStream; ASource: Pointer; ASourceSize: NativeInt;
-  ADest: TStream; const AIsCancelled: TFunc<Boolean>): Boolean;
+  ADest: TStream; const AIsCancelled: TIsCancelledFunc): Boolean;
 function DecompressMemoryToBuffer(ADecompressor: TFrameDecompressStream; ASource: Pointer; ASourceSize: NativeInt;
-  ADest: Pointer; ADestCapacity: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean>): Boolean;
+  ADest: Pointer; ADestCapacity: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc): Boolean;
 
 implementation
 
@@ -165,7 +167,7 @@ begin
     raise Exception.CreateResFmt(@SInvalidParameter, [AName, AValue, AMin, AMax]);
 end;
 
-function IsCancelled(const AIsCancelled: TFunc<Boolean>): Boolean; inline;
+function IsCancelled(const AIsCancelled: TIsCancelledFunc): Boolean;
 begin
   Result := Assigned(AIsCancelled) and AIsCancelled();
 end;
@@ -180,21 +182,21 @@ begin
   if Result = 0 then
     begin
       // Only files can tell if this really was the end. For example pipes have no size.
-      if not (ASource is THandleStream) or (GetFileType(THandleStream(ASource).Handle) <> FILE_TYPE_DISK) then Exit;
+      if not (ASource is THandleStream) or not IsDiskFile(THandleStream(ASource)) then Exit;
       if ASource.Position >= ASource.Size then Exit;
 
       // Try again: it gives the reason, and works if another program wrote more to the file just now
-      SetLastError(ERROR_READ_FAULT);
+      SetReadError;
       Result := ASource.Read(ABuffer^, ACount);
       if Result > 0 then Exit;
     end
   else
-    SetLastError(ERROR_READ_FAULT);
-  raise EReadError.CreateResFmt(@SReadFailed, [SysErrorMessage(GetLastError)]);
+    SetReadError;
+  raise EReadError.CreateResFmt(@SReadFailed, [LastErrorText]);
 end;
 
 function CompressFromStream(ACompressor: TFrameCompressStream; ASource: TStream; ACount: Int64;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 var
   Buffer: Pointer;
   FullStream: Boolean;
@@ -236,7 +238,7 @@ begin
 end;
 
 function CompressFromMemory(ACompressor: TFrameCompressStream; ASource: Pointer; ASourceSize: NativeInt;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 var
   Source: PByte;
   Count: Integer;
@@ -266,7 +268,7 @@ begin
 end;
 
 function DecompressToStream(ADecompressor: TFrameDecompressStream; ADest: TStream; ACount: Int64;
-  const AIsCancelled: TFunc<Boolean>): Boolean;
+  const AIsCancelled: TIsCancelledFunc): Boolean;
 var
   Buffer: Pointer;
   FullStream: Boolean;
@@ -308,7 +310,7 @@ end;
 // ADest = nil: everything goes straight to ABuffer, and ADestSize tells how much.
 // Otherwise ABuffer is only a work buffer, and its contents are written to ADest after every step.
 function DecompressMemory(ADecompressor: TFrameDecompressStream; ASource: Pointer; ASourceSize: NativeInt; ADest: TStream;
-  ABuffer: Pointer; ABufferSize: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean>): Boolean;
+  ABuffer: Pointer; ABufferSize: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc): Boolean;
 var
   Source, Buffer: PByte;
   BufferLeft: NativeInt;
@@ -367,7 +369,7 @@ begin
 end;
 
 function DecompressMemoryToStream(ADecompressor: TFrameDecompressStream; ASource: Pointer; ASourceSize: NativeInt;
-  ADest: TStream; const AIsCancelled: TFunc<Boolean>): Boolean;
+  ADest: TStream; const AIsCancelled: TIsCancelledFunc): Boolean;
 var
   Buffer: Pointer;
   Size: NativeInt;
@@ -383,7 +385,7 @@ begin
 end;
 
 function DecompressMemoryToBuffer(ADecompressor: TFrameDecompressStream; ASource: Pointer; ASourceSize: NativeInt;
-  ADest: Pointer; ADestCapacity: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TFunc<Boolean>): Boolean;
+  ADest: Pointer; ADestCapacity: NativeInt; out ADestSize: NativeInt; const AIsCancelled: TIsCancelledFunc): Boolean;
 begin
   try
     Result := DecompressMemory(ADecompressor, ASource, ASourceSize, nil, ADest, ADestCapacity, ADestSize, AIsCancelled);
@@ -446,13 +448,13 @@ end;
 function TFrameCompressStream.Seek(const AOffset: Int64; AOrigin: TSeekOrigin): Int64;
 begin
   Result := 0; // Make compiler happy;
-  RaiseLastOSError(ERROR_INVALID_FUNCTION);
+  RaiseNotSupported;
 end;
 
 function TFrameCompressStream.Read(var ABuffer; ACount: Longint): Longint;
 begin
   Result := 0; // Make compiler happy;
-  RaiseLastOSError(ERROR_INVALID_FUNCTION);
+  RaiseNotSupported;
 end;
 
 function TFrameCompressStream.Write(const ABuffer; ACount: Longint): Longint;
@@ -495,7 +497,7 @@ begin
   if (AOrigin <> soCurrent) or (AOffset < 0) then
     begin
       Result := 0; // Make compiler happy;
-      RaiseLastOSError(ERROR_INVALID_FUNCTION);
+      RaiseNotSupported;
     end
   else
     begin
@@ -579,7 +581,7 @@ end;
 function TFrameDecompressStream.Write(const ABuffer; ACount: Longint): Longint;
 begin
   Result := 0; // Make compiler happy;
-  RaiseLastOSError(ERROR_INVALID_FUNCTION);
+  RaiseNotSupported;
 end;
 
 //**************************************************************************************************
@@ -606,7 +608,7 @@ end;
 // TResultStream
 //**************************************************************************************************
 
-function TResultStream.Realloc(var ANewCapacity: NativeInt): Pointer;
+function TResultStream.Realloc(var ANewCapacity: TStreamCapacity): Pointer;
 begin
   // TBytesStream grows only as much as the next write needs, so big data would be moved again and again
   if (ANewCapacity > Capacity) and (ANewCapacity < Capacity + Capacity div 2) then
