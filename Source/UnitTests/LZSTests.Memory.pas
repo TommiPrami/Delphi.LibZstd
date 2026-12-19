@@ -35,6 +35,7 @@ type
     function Compressed(const AData: TBytes; ALevel: Integer = 3): TBytes;
     procedure CheckSame(const AExpected, AActual: TBytes; const AMessage: string);
     procedure CheckRoundTrip(const AData: TBytes; const AMessage: string);
+    procedure CheckAligned(const AData, ACompressed: TBytes; ALevel, ASourceOffset, ADestOffset: Integer);
   public
     [Test]
     [TestCase('0')]
@@ -66,7 +67,25 @@ type
     [Test]
     procedure DecompressToTooSmallBufferFails;
     [Test]
+    procedure CutDataErrorWithFullBuffer;
+    [Test]
     procedure NothingIsWrittenOutsideBuffer;
+
+    // The address of a block can be anything. All offsets from an address that is divisible by 16 are tested: 0-15.
+    [Test]
+    procedure AnyAlignment;
+    [Test]
+    procedure AnyAlignmentAllLevels;
+    [Test]
+    procedure AnyAlignmentSmallData;
+    [Test]
+    procedure AnyAlignmentToStreamAndArray;
+    [Test]
+    procedure AnyAlignmentErrors;
+    [Test]
+    procedure AnyAlignmentDamagedData;
+    [Test]
+    procedure UnalignedMemoryManager;
 
     // Errors and cancelling
     [Test]
@@ -111,6 +130,8 @@ type
     procedure WorkerThreads;
     [Test]
     procedure Options;
+    [Test]
+    procedure AnyAlignmentOptions;
   end;
 
   TLZ4MemoryTests = class(TCustomMemoryTests)
@@ -137,6 +158,8 @@ type
     procedure WorkerThreads;
     [Test]
     procedure Options;
+    [Test]
+    procedure AnyAlignmentOptions;
   end;
 
 procedure RegisterMemoryTests;
@@ -144,7 +167,7 @@ procedure RegisterMemoryTests;
 implementation
 
 uses
-  LZSTests.Common, ZSTDLib, ZSTD, LZ4;
+  LZSTests.Blocks, LZSTests.Common, ZSTDLib, ZSTD, LZ4;
 
 procedure RegisterMemoryTests;
 begin
@@ -337,6 +360,55 @@ begin
   end;
 end;
 
+// The error must be about the cut data when everything that could be decompressed does fit in the buffer
+procedure TCustomMemoryTests.CutDataErrorWithFullBuffer;
+var
+  LBuffer: TBytes;
+  LSize: NativeInt;
+
+  procedure CheckError(const ASource: TBytes; ACapacity: Integer; const AError: string);
+  begin
+    var LMessage := Format('%d bytes to a buffer of %d', [Length(ASource), ACapacity]);
+    Assert.IsFalse(Decompress(Pointer(ASource), Length(ASource), Pointer(LBuffer), ACapacity, LSize), LMessage);
+    Assert.Contains(LastError, AError, LMessage);
+    Assert.AreEqual(Int64(0), Int64(LSize), LMessage);
+  end;
+
+  procedure CheckCut(const ASource: TBytes);
+  begin
+    // A stream gets everything that can be decompressed before the error
+    var LStream := TMemoryStream.Create;
+    try
+      Assert.IsFalse(Decompress(Pointer(ASource), Length(ASource), LStream));
+      var LAvailable := Integer(LStream.Size);
+      CheckError(ASource, LAvailable, 'incomplete');
+      CheckError(ASource, LAvailable + 1, 'incomplete');
+      if LAvailable > 0 then
+        CheckError(ASource, LAvailable - 1, 'does not fit');
+    finally
+      LStream.Free;
+    end;
+  end;
+
+begin
+  SetLength(LBuffer, 400001);
+
+  var LData := TextData(1000);
+  var LCompressed := Compressed(LData);
+  for var LLength := 1 to Length(LCompressed) - 1 do
+    CheckCut(Copy(LCompressed, 0, LLength));
+  CheckError(Copy(LCompressed, 0, Length(LCompressed) - 1), Length(LData), 'incomplete');
+
+  // The second of two frames is cut
+  for var LLength := 1 to Length(LCompressed) - 1 do
+    CheckCut(LCompressed + Copy(LCompressed, 0, LLength));
+
+  // Many blocks
+  LCompressed := Compressed(NoiseData(400000));
+  for var LPart := 1 to 20 do
+    CheckCut(Copy(LCompressed, 0, Length(LCompressed) * LPart div 20 - 1));
+end;
+
 procedure TCustomMemoryTests.NothingIsWrittenOutsideBuffer;
 const
   GUARD = $A5;
@@ -366,6 +438,222 @@ begin
     Assert.AreEqual(LCapacity >= Length(LCompressed),
       Compress(Pointer(LData), Length(LData), @LBuffer[GUARD_SIZE], LCapacity, LSize, 3));
     CheckGuards(LCapacity);
+  end;
+end;
+
+// Both directions, from a block to a block that has exactly the right size. ACompressed = the right result
+procedure TCustomMemoryTests.CheckAligned(const AData, ACompressed: TBytes; ALevel, ASourceOffset, ADestOffset: Integer);
+var
+  LSize: NativeInt;
+begin
+  var LMessage := Format('%d bytes, level %d, offsets %d and %d', [Length(AData), ALevel, ASourceOffset, ADestOffset]);
+
+  var LDest: TGuardedBlock := nil;
+  var LSource := TGuardedBlock.CreateReadOnly(AData, ASourceOffset);
+  try
+    LDest := TGuardedBlock.Create(Length(ACompressed), ADestOffset);
+    Assert.IsTrue(Compress(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize, ALevel), LMessage + ' ' + LastError);
+    CheckSame(ACompressed, LDest.ToBytes(LSize), LMessage + ' compressed');
+    LDest.CheckSurroundings(LMessage + ' compressed');
+  finally
+    LDest.Free;
+    LSource.Free;
+  end;
+
+  LDest := nil;
+  LSource := TGuardedBlock.CreateReadOnly(ACompressed, ASourceOffset);
+  try
+    LDest := TGuardedBlock.Create(Length(AData), ADestOffset);
+    Assert.IsTrue(Decompress(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize), LMessage + ' ' + LastError);
+    CheckSame(AData, LDest.ToBytes(LSize), LMessage + ' decompressed');
+    LDest.CheckSurroundings(LMessage + ' decompressed');
+  finally
+    LDest.Free;
+    LSource.Free;
+  end;
+end;
+
+// Every combination of source and destination
+procedure TCustomMemoryTests.AnyAlignment;
+const
+  LEVEL = 3;
+begin
+  // 150000 bytes is more than one block in both formats
+  for var LData in TArray<TBytes>.Create(TextData(1000), NoiseData(1000), TextData(150000), NoiseData(150000)) do
+  begin
+    var LCompressed := Compressed(LData, LEVEL);
+    for var LSourceOffset := 0 to ALIGNMENT - 1 do
+      for var LDestOffset := 0 to ALIGNMENT - 1 do
+        CheckAligned(LData, LCompressed, LEVEL, LSourceOffset, LDestOffset);
+  end;
+end;
+
+// The levels use different code for searching
+procedure TCustomMemoryTests.AnyAlignmentAllLevels;
+begin
+  var LData := TextData(20000) + NoiseData(3000) + TextData(20000);
+  for var LLevel := -5 to MaxLevel do
+  begin
+    var LCompressed := Compressed(LData, LLevel);
+    for var LOffset := 0 to ALIGNMENT - 1 do
+      CheckAligned(LData, LCompressed, LLevel, LOffset, ALIGNMENT - 1 - LOffset);
+  end;
+end;
+
+// The beginning and the end of data are often handled in a different way than the middle.
+// With these sizes the block also ends exactly where the memory ends, with every offset.
+procedure TCustomMemoryTests.AnyAlignmentSmallData;
+const
+  LEVEL = 3;
+begin
+  for var LSize := 0 to 4 * ALIGNMENT do
+  begin
+    var LData := TextData(LSize);
+    var LCompressed := Compressed(LData, LEVEL);
+    for var LOffset := 0 to ALIGNMENT - 1 do
+      CheckAligned(LData, LCompressed, LEVEL, LOffset, (LOffset + LSize) mod ALIGNMENT);
+  end;
+end;
+
+procedure TCustomMemoryTests.AnyAlignmentToStreamAndArray;
+const
+  LEVEL = 3;
+var
+  LResult: TBytes;
+
+  procedure CheckResult(const AExpected: TBytes; AStream: TBytesStream; const AMessage: string);
+  begin
+    CheckSame(AExpected, LResult, AMessage + ' array');
+    CheckSame(AExpected, Copy(AStream.Bytes, 0, AStream.Size), AMessage + ' stream');
+    AStream.Size := 0;
+  end;
+
+begin
+  var LData := TextData(150000) + NoiseData(1000);
+  var LCompressed := Compressed(LData, LEVEL);
+  var LStream := TBytesStream.Create;
+  try
+    for var LOffset := 0 to ALIGNMENT - 1 do
+    begin
+      var LSource := TGuardedBlock.CreateReadOnly(LData, LOffset);
+      try
+        Assert.IsTrue(Compress(LSource.Data, LSource.Size, LResult, LEVEL), LastError);
+        Assert.IsTrue(Compress(LSource.Data, LSource.Size, LStream, LEVEL), LastError);
+        CheckResult(LCompressed, LStream, Format('offset %d, compressed to', [LOffset]));
+      finally
+        LSource.Free;
+      end;
+
+      LSource := TGuardedBlock.CreateReadOnly(LCompressed, LOffset);
+      try
+        Assert.IsTrue(Decompress(LSource.Data, LSource.Size, LResult), LastError);
+        Assert.IsTrue(Decompress(LSource.Data, LSource.Size, LStream), LastError);
+        CheckResult(LData, LStream, Format('offset %d, decompressed to', [LOffset]));
+      finally
+        LSource.Free;
+      end;
+    end;
+  finally
+    LStream.Free;
+  end;
+end;
+
+// Too small buffers and incomplete data
+procedure TCustomMemoryTests.AnyAlignmentErrors;
+
+  procedure CheckFails(const ASource: TBytes; ADestSize, AOffset: Integer; AIsCompress: Boolean; const AError: string);
+  var
+    LIsOK: Boolean;
+    LSize: NativeInt;
+  begin
+    var LMessage := Format('offset %d, %d to %d bytes', [AOffset, Length(ASource), ADestSize]);
+    var LDest: TGuardedBlock := nil;
+    var LSource := TGuardedBlock.CreateReadOnly(ASource, AOffset);
+    try
+      LDest := TGuardedBlock.Create(ADestSize, ALIGNMENT - 1 - AOffset);
+      if AIsCompress then
+        LIsOK := Compress(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize, 3)
+      else
+        LIsOK := Decompress(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize);
+
+      Assert.IsFalse(LIsOK, LMessage);
+      Assert.Contains(LastError, AError, LMessage);
+      Assert.AreEqual(Int64(0), Int64(LSize), LMessage);
+      LDest.CheckSurroundings(LMessage);
+    finally
+      LDest.Free;
+      LSource.Free;
+    end;
+  end;
+
+begin
+  for var LData in TArray<TBytes>.Create(TextData(1000), NoiseData(150000)) do
+  begin
+    var LCompressed := Compressed(LData);
+    for var LOffset := 0 to ALIGNMENT - 1 do
+      for var LMissing := 1 to ALIGNMENT do
+      begin
+        CheckFails(LData, Length(LCompressed) - LMissing, LOffset, True, 'does not fit');
+        CheckFails(LCompressed, Length(LData) - LMissing, LOffset, False, 'does not fit');
+        CheckFails(Copy(LCompressed, 0, Length(LCompressed) - LMissing), Length(LData), LOffset, False, 'incomplete');
+      end;
+  end;
+end;
+
+// Not every change can be noticed, but the program must never crash, and nothing may be written outside the block
+procedure TCustomMemoryTests.AnyAlignmentDamagedData;
+var
+  LSize: NativeInt;
+begin
+  var LData := TextData(700) + NoiseData(50) + TextData(700);
+  var LCompressed := Compressed(LData);
+  for var LIndex := 0 to High(LCompressed) do
+    for var LChange in TArray<Byte>.Create($01, $80, $FF) do
+    begin
+      var LDamaged := Copy(LCompressed);
+      LDamaged[LIndex] := LDamaged[LIndex] xor LChange;
+      var LMessage := Format('byte %d, change %d', [LIndex, LChange]);
+
+      var LDest: TGuardedBlock := nil;
+      var LSource := TGuardedBlock.CreateReadOnly(LDamaged, LIndex mod ALIGNMENT);
+      try
+        LDest := TGuardedBlock.Create(Length(LData), LIndex div ALIGNMENT mod ALIGNMENT);
+        if Decompress(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize) then
+          Assert.IsTrue(LSize <= LDest.Size, LMessage)
+        else
+          Assert.AreEqual(Int64(0), Int64(LSize), LMessage);
+        Assert.DoesNotContain(LastError, EAccessViolation.ClassName, False, LMessage);
+        LDest.CheckSurroundings(LMessage);
+      finally
+        LDest.Free;
+        LSource.Free;
+      end;
+    end;
+end;
+
+// Here the objects, buffers and results of the library itself are unaligned too
+procedure TCustomMemoryTests.UnalignedMemoryManager;
+var
+  LBlock: Pointer;
+  LResult: TBytes;
+begin
+  var LData := TextData(150000) + NoiseData(1000);
+  for var LOffset := 0 to ALIGNMENT - 1 do
+  begin
+    TUnalignedMemory.Start(LOffset);
+    try
+      GetMem(LBlock, 1000);
+      FreeMem(LBlock);
+      Assert.AreEqual<Integer>(LOffset, NativeUInt(LBlock) mod ALIGNMENT, 'memory manager');
+
+      CheckRoundTrip(LData, Format('offset %d', [LOffset]));
+      Assert.IsFalse(Decompress(Pointer(LData), Length(LData), LResult), 'not compressed data');
+      Assert.IsFalse(Compress(Pointer(LData), Length(LData), LResult, MaxLevel + 1), 'invalid level');
+      Assert.Contains(LastError, 'CompressionLevel');
+      LResult := nil;
+    finally
+      TUnalignedMemory.Stop;
+    end;
   end;
 end;
 
@@ -574,6 +862,51 @@ begin
   CheckSame(LData, LResult, 'threads');
 end;
 
+// The functions that have options, with everything on that has code of its own
+procedure TZSTDMemoryTests.AnyAlignmentOptions;
+var
+  LOptions: TZSTDCompressOptions;
+  LResult: TBytes;
+  LSize: NativeInt;
+begin
+  var LData := TextData(1500000); // more than one job for the threads
+  for var LThreadCount in [0, 2] do
+  begin
+    LOptions.Init;
+    LOptions.ChecksumFlag := True;
+    LOptions.EnableLongDistanceMatching := True;
+    LOptions.SetWorkers(LThreadCount);
+
+    for var LOffset := 0 to ALIGNMENT - 1 do
+    begin
+      var LMessage := Format('%d threads, offset %d', [LThreadCount, LOffset]);
+      var LDest: TGuardedBlock := nil;
+      var LStream := TBytesStream.Create;
+      var LSource := TGuardedBlock.CreateReadOnly(LData, LOffset);
+      try
+        LDest := TGuardedBlock.Create(MaxCompressedSize(Length(LData)), ALIGNMENT - 1 - LOffset);
+        Assert.IsTrue(ZSTDCompressMemory(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize, LOptions),
+          LMessage + ' ' + ZSTDLastError);
+        LDest.CheckSurroundings(LMessage);
+        Assert.IsTrue(Decompress(LDest.Data, LSize, LResult), LMessage + ' ' + LastError);
+        CheckSame(LData, LResult, LMessage + ' buffer');
+
+        Assert.IsTrue(ZSTDCompressMemory(LSource.Data, LSource.Size, LStream, LOptions), LMessage + ' ' + ZSTDLastError);
+        Assert.IsTrue(Decompress(LStream.Memory, LStream.Size, LResult), LMessage + ' ' + LastError);
+        CheckSame(LData, LResult, LMessage + ' stream');
+
+        Assert.IsTrue(ZSTDCompressMemory(LSource.Data, LSource.Size, LResult, LOptions), LMessage + ' ' + ZSTDLastError);
+        Assert.IsTrue(Decompress(Pointer(LResult), Length(LResult), LResult), LMessage + ' ' + LastError);
+        CheckSame(LData, LResult, LMessage + ' array');
+      finally
+        LDest.Free;
+        LSource.Free;
+        LStream.Free;
+      end;
+    end;
+  end;
+end;
+
 procedure TZSTDMemoryTests.Options;
 var
   LCompressed, LResult: TBytes;
@@ -677,6 +1010,52 @@ begin
       LZ4LastError);
     Assert.IsTrue(Decompress(Pointer(LBuffer), LSize, LResult), LastError);
     CheckSame(LData, LResult, Format('block size %d', [LBlockSize]));
+  end;
+end;
+
+// The functions that have options, with everything on that has code of its own
+procedure TLZ4MemoryTests.AnyAlignmentOptions;
+var
+  LOptions: TLZ4CompressOptions;
+  LResult: TBytes;
+  LSize: NativeInt;
+begin
+  var LData := TextData(1500000); // many blocks for the threads
+  for var LThreadCount in [0, 2] do
+  begin
+    LOptions.Init; // checksums are on by default
+    LOptions.BlockSize := LOptions.BlockSizeMin;
+    LOptions.IndependentBlocks := LThreadCount > 0;
+    if LThreadCount <= LOptions.WorkersMax then
+      LOptions.Workers := LThreadCount;
+
+    for var LOffset := 0 to ALIGNMENT - 1 do
+    begin
+      var LMessage := Format('%d threads, offset %d', [LThreadCount, LOffset]);
+      var LDest: TGuardedBlock := nil;
+      var LStream := TBytesStream.Create;
+      var LSource := TGuardedBlock.CreateReadOnly(LData, LOffset);
+      try
+        LDest := TGuardedBlock.Create(MaxCompressedSize(Length(LData)), ALIGNMENT - 1 - LOffset);
+        Assert.IsTrue(LZ4CompressMemory(LSource.Data, LSource.Size, LDest.Data, LDest.Size, LSize, LOptions),
+          LMessage + ' ' + LZ4LastError);
+        LDest.CheckSurroundings(LMessage);
+        Assert.IsTrue(Decompress(LDest.Data, LSize, LResult), LMessage + ' ' + LastError);
+        CheckSame(LData, LResult, LMessage + ' buffer');
+
+        Assert.IsTrue(LZ4CompressMemory(LSource.Data, LSource.Size, LStream, LOptions), LMessage + ' ' + LZ4LastError);
+        Assert.IsTrue(Decompress(LStream.Memory, LStream.Size, LResult), LMessage + ' ' + LastError);
+        CheckSame(LData, LResult, LMessage + ' stream');
+
+        Assert.IsTrue(LZ4CompressMemory(LSource.Data, LSource.Size, LResult, LOptions), LMessage + ' ' + LZ4LastError);
+        Assert.IsTrue(Decompress(Pointer(LResult), Length(LResult), LResult), LMessage + ' ' + LastError);
+        CheckSame(LData, LResult, LMessage + ' array');
+      finally
+        LDest.Free;
+        LSource.Free;
+        LStream.Free;
+      end;
+    end;
   end;
 end;
 

@@ -77,6 +77,7 @@ end;
 
 - They return `True` or `False` like the stream functions, and the reason is in `ZSTDLastError`.
 - The compressed data is in the same format as with streams, so you can mix them.
+- The memory blocks can start at any address, so any memory manager will do: they don't have to be aligned.
 - `ZSTDMaxCompressedSize` tells how big your own buffer must be for compressing. If the result doesn't fit in the buffer, the function returns `False` and writes nothing outside it.
 - Your own buffer is the fastest way to decompress big data. It also limits the size, which is important if the data comes from an untrusted source: a few bytes can decompress to gigabytes.
 - For LZ4 there are `LZ4CompressMemory`, `LZ4DecompressMemory` and `LZ4MaxCompressedSize`. To compress with several threads, set `Workers` in `TLZ4CompressOptions`. It also works with `LZ4CompressStream`. It needs `liblz4.dll` 1.11 or newer, where it is still marked experimental.

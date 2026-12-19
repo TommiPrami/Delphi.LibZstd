@@ -11,6 +11,7 @@ uses
   DUnitX.Loggers.Xml.NUnit,
   DUnitX.TestFramework,
   LZSTests.Archive in 'LZSTests.Archive.pas',
+  LZSTests.Blocks in 'LZSTests.Blocks.pas',
   LZSTests.Common in 'LZSTests.Common.pas',
   LZSTests.Memory in 'LZSTests.Memory.pas',
   LZSTests.Streams in 'LZSTests.Streams.pas';

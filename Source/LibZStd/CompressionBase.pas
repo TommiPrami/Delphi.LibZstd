@@ -314,6 +314,7 @@ var
   BufferLeft: NativeInt;
   ReadSize, WriteSize: size_t;
   InsideFrame: Boolean;
+  ExtraByte: Byte;
 begin
   Result := False;
   ADestSize := 0;
@@ -339,10 +340,16 @@ begin
       InsideFrame := ADecompressor.DecompressData(Source, ReadSize, Buffer, WriteSize);
       if (ReadSize = 0) and (WriteSize = 0) then // can't continue
         begin
+          // The buffer is full and all data is read: if there is nothing for one more byte, the end of the data is missing
+          if (BufferLeft = 0) and (ASourceSize = 0) then
+            begin
+              WriteSize := SizeOf(ExtraByte);
+              ADecompressor.DecompressData(Source, ReadSize, @ExtraByte, WriteSize);
+            end;
+          if (ASourceSize = 0) and (WriteSize = 0) then
+            raise EReadError.CreateRes(@SIncompleteData);
           if BufferLeft = 0 then
             raise EWriteError.CreateRes(@SBufferTooSmall);
-          if ASourceSize = 0 then
-            raise EReadError.CreateRes(@SIncompleteData);
         end;
 
       Inc(Source, ReadSize);
