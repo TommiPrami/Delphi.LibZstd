@@ -76,9 +76,9 @@
         <Base>true</Base>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base)'!=''">
-        <DCC_DcuOutput>..\..\..\Build\Demos\Simple\$(Platform)\$(Config)\dcu</DCC_DcuOutput>
-        <DCC_ExeOutput>..\..\..\Build\Demos\Simple\$(Platform)\$(Config)</DCC_ExeOutput>
-        <DCC_UnitSearchPath>..\..\LibZStd;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_DcuOutput>..\..\..\..\Build\Demos\Simple\$(Platform)\$(Config)\dcu</DCC_DcuOutput>
+        <DCC_ExeOutput>..\..\..\..\Build\Demos\Simple\$(Platform)\$(Config)</DCC_ExeOutput>
+        <DCC_UnitSearchPath>..\..\..\LibZStd;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_E>false</DCC_E>
         <DCC_N>false</DCC_N>
         <DCC_S>false</DCC_S>
@@ -156,6 +156,8 @@
         <DelphiCompile Include="$(MainSource)">
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
+        <DCCReference Include="..\..\Common\LZSDemo.Compress.pas" />
+        <DCCReference Include="..\..\Common\LZSDemo.Platform.pas" />
         <DCCReference Include="LZSForm.Main.pas">
             <Form>FormMain</Form>
             <FormType>dfm</FormType>
@@ -182,7 +184,7 @@
                 </Source>
             </Delphi.Personality>
             <Deployment Version="5">
-                <DeployFile LocalName="..\..\..\Build\Demos\Simple\Win32\Debug\LibZstdTest.exe" Configuration="Debug" Class="ProjectOutput">
+                <DeployFile LocalName="..\..\..\..\Build\Demos\Simple\Win32\Debug\LibZstdTest.exe" Configuration="Debug" Class="ProjectOutput">
                     <Platform Name="Win32">
                         <RemoteName>LibZstdTest.exe</RemoteName>
                         <Overwrite>true</Overwrite>

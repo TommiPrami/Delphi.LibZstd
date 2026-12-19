@@ -1,7 +1,9 @@
 ﻿unit LZSBenchmark.Worker;
 
-// One measurement = one compression in its own process. Windows only knows the peak memory of a whole
+// One measurement = one compression in its own process. The system only knows the peak memory of a whole
 // process and it never goes down, so every measurement needs a new process.
+
+{$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 
 interface
 
@@ -32,8 +34,7 @@ function Measure7Zip(const A7ZipFileName, ASourceFileName: string; ALevel, AThre
 implementation
 
 uses
-  Winapi.Windows, Winapi.PsAPI, System.SysUtils, System.Classes, System.Diagnostics, System.IOUtils,
-  ZSTD, ZSTDLib, LZ4, LZ4Lib;
+  SysUtils, Classes, LZSDemo.Platform, ZSTD, ZSTDLib, LZ4, LZ4Lib;
 
 const
   WORKER_SWITCH = '-worker';
@@ -98,28 +99,17 @@ end;
 
 function TempCompressedFileName: string;
 begin
-  Result := ChangeFileExt(ParamStr(0), '.tmp.compressed');
+  Result := ChangeFileExt(ExeFileName, '.tmp.compressed');
 end;
 
 function Temp7ZipFileName: string;
 begin
-  Result := ChangeFileExt(ParamStr(0), '.tmp.7z');
+  Result := ChangeFileExt(ExeFileName, '.tmp.7z');
 end;
 
 function TempResultFileName: string;
 begin
-  Result := ChangeFileExt(ParamStr(0), '.tmp.txt');
-end;
-
-function PeakMemory(AProcess: THandle): Int64;
-var
-  LCounters: TProcessMemoryCounters;
-begin
-  LCounters.cb := SizeOf(LCounters);
-  if not GetProcessMemoryInfo(AProcess, @LCounters, SizeOf(LCounters)) then
-    RaiseLastOSError;
-
-  Result := LCounters.PeakWorkingSetSize;
+  Result := ChangeFileExt(ExeFileName, '.tmp.txt');
 end;
 
 // "<exception class>: <message>"
@@ -158,19 +148,22 @@ begin
 end;
 
 function Compress(ALibrary: TCompressionLibrary; const ASourceFileName: string; ALevel, AThreads: Integer): TMeasurement;
+var
+  LDestination, LSource: TStream;
+  LStarted: Double;
 begin
   Result := Default(TMeasurement);
   Result.Done := True;
 
-  var LSource := TBufferedFileStream.Create(ASourceFileName, fmOpenRead or fmShareDenyWrite, BUFFER_SIZE);
+  LSource := OpenSourceFile(ASourceFileName, BUFFER_SIZE);
   try
-    var LDestination := TBufferedFileStream.Create(TempCompressedFileName, fmCreate or fmShareDenyWrite, BUFFER_SIZE);
+    LDestination := CreateDestinationFile(TempCompressedFileName, BUFFER_SIZE);
     try
-      var LStopWatch := TStopwatch.StartNew;
+      LStarted := SecondsNow;
 
       if CompressStream(ALibrary, LSource, LDestination, ALevel, AThreads) then
       begin
-        Result.Seconds := LStopWatch.Elapsed.TotalSeconds;
+        Result.Seconds := SecondsNow - LStarted;
         Result.CompressedSize := LDestination.Position;
       end
       else
@@ -182,21 +175,24 @@ begin
     LSource.Free;
   end;
 
-  Result.PeakMemory := PeakMemory(GetCurrentProcess);
+  Result.PeakMemory := PeakMemory;
 end;
 
 // Returns '' when the compressed file decompresses back to the source file
 function Verify(ALibrary: TCompressionLibrary; const ASourceFileName: string): string;
 const
   VERIFY_BUFFER_SIZE = 1024 * 1024;
+var
+  LCompare: TCompareStream;
+  LCompressed, LSource: TStream;
 begin
   Result := '';
 
-  var LSource := TBufferedFileStream.Create(ASourceFileName, fmOpenRead or fmShareDenyWrite, VERIFY_BUFFER_SIZE);
+  LSource := OpenSourceFile(ASourceFileName, VERIFY_BUFFER_SIZE);
   try
-    var LCompressed := TBufferedFileStream.Create(TempCompressedFileName, fmOpenRead or fmShareDenyWrite, VERIFY_BUFFER_SIZE);
+    LCompressed := OpenSourceFile(TempCompressedFileName, VERIFY_BUFFER_SIZE);
     try
-      var LCompare := TCompareStream.Create(LSource);
+      LCompare := TCompareStream.Create(LSource);
       try
         if not DecompressStream(ALibrary, LCompressed, LCompare) then
           Result := 'decompression failed: ' + LastErrorText(ALibrary)
@@ -215,21 +211,23 @@ end;
 
 function IsWorkerProcess: Boolean;
 begin
-  Result := ParamStr(1) = WORKER_SWITCH;
+  Result := ParamText(1) = WORKER_SWITCH;
 end;
 
 // Parameters: -worker <library> <source file> <level> <threads> <verify 0/1>
 // Result file: four lines: error text, seconds, compressed size, peak memory
 procedure RunWorkerProcess;
 var
+  LLibrary: TCompressionLibrary;
   LMeasurement: TMeasurement;
 begin
+  LMeasurement := Default(TMeasurement);
   try
-    var LLibrary := TCompressionLibrary(ParamStr(2).ToInteger);
-    LMeasurement := Compress(LLibrary, ParamStr(3), ParamStr(4).ToInteger, ParamStr(5).ToInteger);
+    LLibrary := TCompressionLibrary(StrToInt(ParamText(2)));
+    LMeasurement := Compress(LLibrary, ParamText(3), StrToInt(ParamText(4)), StrToInt(ParamText(5)));
 
-    if LMeasurement.IsOK and (ParamStr(6) = '1') then
-      LMeasurement.Error := Verify(LLibrary, ParamStr(3));
+    if LMeasurement.IsOK and (ParamText(6) = '1') then
+      LMeasurement.Error := Verify(LLibrary, ParamText(3));
   except
     on E: EOutOfMemory do
       LMeasurement.Error := OUT_OF_MEMORY;
@@ -237,78 +235,56 @@ begin
       LMeasurement.Error := E.Message;
   end;
 
-  TFile.WriteAllLines(TempResultFileName, [LMeasurement.Error.Replace(#13, ' ').Replace(#10, ' '),
-    FloatToStr(LMeasurement.Seconds, TFormatSettings.Invariant), LMeasurement.CompressedSize.ToString,
-    LMeasurement.PeakMemory.ToString], TEncoding.UTF8);
+  SaveText(TempResultFileName, LMeasurement.Error.Replace(#13, ' ').Replace(#10, ' ') + sLineBreak
+    + FloatToStr(LMeasurement.Seconds, InvariantFormat) + sLineBreak
+    + IntToStr(LMeasurement.CompressedSize) + sLineBreak
+    + IntToStr(LMeasurement.PeakMemory) + sLineBreak);
 end;
 
 procedure DeleteTempFiles;
 begin
-  System.SysUtils.DeleteFile(TempCompressedFileName);
-  System.SysUtils.DeleteFile(Temp7ZipFileName);
-  System.SysUtils.DeleteFile(Temp7ZipFileName + '.tmp'); // 7-Zip uses this name until the archive is ready
-  System.SysUtils.DeleteFile(TempResultFileName);
-end;
-
-// Returns the exit code
-function RunAndWait(const ACommandLine: string; out APeakMemory: Int64): Cardinal;
-var
-  LCommandLine: string;
-  LProcessInfo: TProcessInformation;
-  LStartupInfo: TStartupInfo;
-begin
-  LCommandLine := ACommandLine;
-  UniqueString(LCommandLine); // CreateProcess may write to it
-
-  FillChar(LStartupInfo, SizeOf(LStartupInfo), 0);
-  LStartupInfo.cb := SizeOf(LStartupInfo);
-
-  if not CreateProcess(nil, PChar(LCommandLine), nil, nil, False, 0, nil, nil, LStartupInfo, LProcessInfo) then
-    RaiseLastOSError;
-  try
-    WaitForSingleObject(LProcessInfo.hProcess, INFINITE);
-    if not GetExitCodeProcess(LProcessInfo.hProcess, Result) then
-      RaiseLastOSError;
-    APeakMemory := PeakMemory(LProcessInfo.hProcess); // Windows keeps it until the handle is closed
-  finally
-    CloseHandle(LProcessInfo.hThread);
-    CloseHandle(LProcessInfo.hProcess);
-  end;
+  SysUtils.DeleteFile(TempCompressedFileName);
+  SysUtils.DeleteFile(Temp7ZipFileName);
+  SysUtils.DeleteFile(Temp7ZipFileName + '.tmp'); // 7-Zip uses this name until the archive is ready
+  SysUtils.DeleteFile(TempResultFileName);
 end;
 
 function Measure(ALibrary: TCompressionLibrary; const ASourceFileName: string; ALevel, AThreads: Integer;
   AVerify: Boolean): TMeasurement;
 var
+  LExitCode: Integer;
+  LLines: TStringList;
   LPeakMemory: Int64; // not used: includes verifying. The worker process measures it before that.
 begin
   Result := Default(TMeasurement);
   Result.Done := True;
 
   DeleteTempFiles;
+  LLines := TStringList.Create;
   try
-    var LExitCode := RunAndWait(Format('"%s" %s %d "%s" %d %d %d',
-      [ParamStr(0), WORKER_SWITCH, Ord(ALibrary), ASourceFileName, ALevel, AThreads, Ord(AVerify)]), LPeakMemory);
+    LExitCode := RunAndWait(ExeFileName, [WORKER_SWITCH, IntToStr(Ord(ALibrary)), ASourceFileName, IntToStr(ALevel),
+      IntToStr(AThreads), IntToStr(Ord(AVerify))], LPeakMemory);
 
-    var LLines: TArray<string> := nil;
-    if TFile.Exists(TempResultFileName) then
-      LLines := TFile.ReadAllLines(TempResultFileName, TEncoding.UTF8);
+    if FileExists(TempResultFileName) then
+      LoadText(TempResultFileName, LLines);
 
-    if Length(LLines) <> 4 then
+    if LLines.Count <> 4 then
     begin
       Result.Error := Format('the worker process ended without a result, exit code $%.8x', [LExitCode]);
       Exit;
     end;
 
     Result.Error := LLines[0];
-    Result.Seconds := StrToFloat(LLines[1], TFormatSettings.Invariant);
-    Result.CompressedSize := LLines[2].ToInt64;
-    Result.PeakMemory := LLines[3].ToInt64;
+    Result.Seconds := StrToFloat(LLines[1], InvariantFormat);
+    Result.CompressedSize := StrToInt64(LLines[2]);
+    Result.PeakMemory := StrToInt64(LLines[3]);
   finally
+    LLines.Free;
     DeleteTempFiles;
   end;
 end;
 
-function SevenZipError(AExitCode: Cardinal): string;
+function SevenZipError(AExitCode: Integer): string;
 const
   NOT_ENOUGH_MEMORY = 8;
 begin
@@ -316,38 +292,37 @@ begin
     0: Result := '';
     NOT_ENOUGH_MEMORY: Result := OUT_OF_MEMORY;
   else
-    Result := Format('7z.exe failed, exit code %d', [AExitCode]);
+    Result := Format('7-Zip failed, exit code %d', [AExitCode]);
   end;
 end;
 
 function Measure7Zip(const A7ZipFileName, ASourceFileName: string; ALevel, AThreads: Integer; AVerify: Boolean): TMeasurement;
-const
-  // -bso0 -bsp0 = no messages or progress, only errors. -spd = the file name is not a wildcard.
-  COMMAND_COMPRESS = '"%s" a -t7z -mx=%d -mmt=%d -bso0 -bsp0 -spd -- "%s" "%s"';
-  COMMAND_TEST = '"%s" t -bso0 -bsp0 -spd -- "%s"';
 var
   LPeakMemory: Int64;
+  LStarted: Double;
+  LThreads: Integer;
 begin
   Result := Default(TMeasurement);
   Result.Done := True;
 
   // 7-Zip has no separate worker threads: 1 is single-threaded
-  var LThreads := AThreads;
+  LThreads := AThreads;
   if LThreads = 0 then
     LThreads := 1;
 
   DeleteTempFiles;
   try
-    var LStopWatch := TStopwatch.StartNew;
-    Result.Error := SevenZipError(RunAndWait(
-      Format(COMMAND_COMPRESS, [A7ZipFileName, ALevel, LThreads, Temp7ZipFileName, ASourceFileName]), Result.PeakMemory));
-    Result.Seconds := LStopWatch.Elapsed.TotalSeconds;
+    // -bso0 -bsp0 = no messages or progress, only errors. -spd = the file name is not a wildcard.
+    LStarted := SecondsNow;
+    Result.Error := SevenZipError(RunAndWait(A7ZipFileName, ['a', '-t7z', Format('-mx=%d', [ALevel]),
+      Format('-mmt=%d', [LThreads]), '-bso0', '-bsp0', '-spd', '--', Temp7ZipFileName, ASourceFileName], Result.PeakMemory));
+    Result.Seconds := SecondsNow - LStarted;
 
     if Result.IsOK then
-      Result.CompressedSize := TFile.GetSize(Temp7ZipFileName);
+      Result.CompressedSize := FileSizeOf(Temp7ZipFileName);
 
     if Result.IsOK and AVerify then
-      Result.Error := SevenZipError(RunAndWait(Format(COMMAND_TEST, [A7ZipFileName, Temp7ZipFileName]), LPeakMemory));
+      Result.Error := SevenZipError(RunAndWait(A7ZipFileName, ['t', '-bso0', '-bsp0', '-spd', '--', Temp7ZipFileName], LPeakMemory));
   finally
     DeleteTempFiles;
   end;

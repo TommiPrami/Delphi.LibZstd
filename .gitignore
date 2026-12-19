@@ -30,4 +30,6 @@ __recovery/
 *.rsj
 *.compiled
 *.lps
+# Lazarus makes this from the project options
+/Source/Demos/Fpc/Simple/LibZstdTest.res
 backup/

@@ -12,6 +12,7 @@ object FormMain: TFormMain
   Font.Style = []
   OnCloseQuery = FormCloseQuery
   OnCreate = FormCreate
+  OnDestroy = FormDestroy
   DesignSize = (
     1328
     469)

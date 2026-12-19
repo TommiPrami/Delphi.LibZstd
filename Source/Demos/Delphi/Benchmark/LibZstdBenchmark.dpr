@@ -3,15 +3,15 @@
 // Command-line benchmark: compresses one file with several levels and thread counts, and writes
 // the results beside the exe as a Markdown table, as CSV and as a text file with the test details.
 // It can also measure LZ4 and 7-Zip with the same file, for comparison.
-// Run it without parameters to see the options.
+// Run it without parameters to see the options. The code is in the folder Common.
 
 {$APPTYPE CONSOLE}
 
 uses
-  System.SysUtils,
-  LZSBenchmark.Main in 'LZSBenchmark.Main.pas',
-  LZSBenchmark.Report in 'LZSBenchmark.Report.pas',
-  LZSBenchmark.Worker in 'LZSBenchmark.Worker.pas';
+  LZSBenchmark.Main in '..\..\Common\LZSBenchmark.Main.pas',
+  LZSBenchmark.Report in '..\..\Common\LZSBenchmark.Report.pas',
+  LZSBenchmark.Worker in '..\..\Common\LZSBenchmark.Worker.pas',
+  LZSDemo.Platform in '..\..\Common\LZSDemo.Platform.pas';
 
 {$R *.res}
 
@@ -22,16 +22,5 @@ uses
 {$ENDIF}
 
 begin
-  try
-    if IsWorkerProcess then
-      RunWorkerProcess
-    else
-      RunBenchmark;
-  except
-    on E: Exception do
-    begin
-      Writeln('Error: ', E.Message);
-      ExitCode := 1;
-    end;
-  end;
+  RunBenchmarkProgram;
 end.

@@ -142,7 +142,7 @@ end;
 
 ## Lazarus and Free Pascal
 
-Everything in `Source\LibZStd` works with Free Pascal 3.2.2 and newer. Add the folder to both the unit and the include file search path (`-Fu` and `-Fi`). The demos are only for Delphi.
+Everything in `Source\LibZStd` works with Free Pascal 3.2.2 and newer. Add the folder to both the unit and the include file search path (`-Fu` and `-Fi`). The [demos](#demos) are for both Delphi and Lazarus.
 
 In Linux the libraries come from the system, for example in Ubuntu:
 
@@ -181,15 +181,31 @@ Archives work the same way in Windows and Linux, and can be moved from one to th
 | Folder | Contents |
 |---|---|
 | `Source\LibZStd` | The library units |
-| `Source\Demos\Simple` | Demo: compress a file, benchmark all levels and thread counts, cancel |
-| `Source\Demos\Benchmark` | Command-line benchmark, makes tables like the one [below](#benchmark) |
+| `Source\Demos\Delphi` | The projects of the [demos](#demos) for Delphi |
+| `Source\Demos\Fpc` | The same demos for Lazarus and Free Pascal |
+| `Source\Demos\Common` | The code that both of them use |
 | `Source\UnitTests` | [Unit tests](#unit-tests), for Free Pascal in the folder `Lazarus` |
 | `Source\3RdParty` | Other libraries as git submodules, and a script that updates them |
 | `libzstd-dll\libstd` | Official zstd sources (git submodule) |
 | `libzstd-dll\BuildScripts` | Scripts and instructions for building the DLL |
 | `Build` | All build output, ignored by git |
 
-To run a demo, open its project (`Source\Demos\Simple\LibZstdTest.dproj` or `Source\Demos\Benchmark\LibZstdBenchmark.dproj`) and build it. The exe goes to `Build\Demos\<Demo>\<Platform>\<Config>`, and needs `libzstd.dll` in the same folder.
+## Demos
+
+| Demo | What it does | Delphi project | Lazarus project |
+|---|---|---|---|
+| Simple | Has a window: compress a file, benchmark all levels and thread counts, cancel | `Source\Demos\Delphi\Simple\LibZstdTest.dproj` | `Source\Demos\Fpc\Simple\LibZstdTest.lpi` |
+| Benchmark | Command-line program, makes tables like the one [below](#benchmark) | `Source\Demos\Delphi\Benchmark\LibZstdBenchmark.dproj` | `Source\Demos\Fpc\Benchmark\LibZstdBenchmark.lpi` |
+
+Open the project and build it. The program goes to `Build\Demos\<Demo>\<Platform>\<Config>` from Delphi, and to `Build\Demos\<Demo>\<CPU>-<OS>` from Lazarus. In Windows it needs `libzstd.dll` in the same folder.
+
+The Lazarus demos work in Win32, Win64 and Linux64. They are tested with the release version and trunk of Free Pascal, in Linux with GTK 2. The command-line benchmark can also be compiled without Lazarus, for example in Linux:
+
+```
+cd Source/Demos/Fpc/Benchmark
+fpc -Fu../../../LibZStd -Fi../../../LibZStd -Fu../../Common -FE/tmp LibZstdBenchmark.lpr
+/tmp/LibZstdBenchmark /data/test.bin -levels 1,3,9
+```
 
 ## Unit tests
 
@@ -274,7 +290,7 @@ The same file and computer, single-threaded. Higher is better:
 
 ### Run it yourself
 
-`Source\Demos\Benchmark` makes the same table from any file:
+The command-line benchmark in [Demos](#demos) makes the same table from any file:
 
 ```
 LibZstdBenchmark C:\Data\test.bin
@@ -296,7 +312,7 @@ The results are written beside the exe:
 | `Benchmark_<date>_<time>.csv` | The same table with every number in its own column |
 | `Benchmark_<date>_<time>.txt` | Name and size of the test file, CPU make, model and core count, zstd, LZ4 and 7-Zip versions |
 
-The compressed file is also written beside the exe while measuring, so that disk needs free space for it. Every zstd and LZ4 result is decompressed once and compared with the test file. 7-Zip archives are tested once with 7-Zip's own test command. The memory numbers of zstd are a few MB lower than in the table above, because this program has no GUI.
+The compressed file is also written beside the exe while measuring, so that disk needs free space for it. Every zstd and LZ4 result is decompressed once and compared with the test file. 7-Zip archives are tested once with 7-Zip's own test command. The memory numbers of zstd are a few MB lower than in the table above, because this program has no GUI. In the Free Pascal version the memory numbers of zstd and LZ4 are about 64 MB lower still, because it has no big file buffers.
 
 ## Compatibility
 
@@ -306,7 +322,7 @@ The goal is to support Delphi 11 and later, and to keep up with new versions. Ol
 
 **DLL build scripts**
 - [x] Win32 and Win64, with multithreading
-- [ ] Win64 ARM
+- [ ] Win64 ARM (see the note below)
 
 **Library**
 - [x] Support more of zstd's features
@@ -318,8 +334,10 @@ The goal is to support Delphi 11 and later, and to keep up with new versions. Ol
 - [x] Win32
 - [x] Win64
 - [x] Linux
-- [ ] macOS
-- [ ] Demos
+- [x] Demos
+- [ ] macOS (see the note below)
+
+**macOS and Win64 ARM** have to wait, because there is no hardware to test them with. If you have it and are interested, pull requests are welcome.
 
 ## License and credits
 

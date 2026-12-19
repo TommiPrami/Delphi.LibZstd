@@ -1,7 +1,11 @@
-﻿program LibZstdTest;
+program LibZstdTest;
+
+{$MODE DELPHI}
 
 uses
-  Vcl.Forms,
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  Interfaces, // the widgetset of Lazarus
+  Forms,
   LZSForm.Main in 'LZSForm.Main.pas' {FormMain};
 
 {$R *.res}
@@ -13,8 +17,9 @@ uses
 {$ENDIF}
 
 begin
+  RequireDerivedFormResource := True;
+  Application.Scaled := True;
   Application.Initialize;
-  Application.MainFormOnTaskbar := True;
   Application.CreateForm(TFormMain, FormMain);
   Application.Run;
 end.
